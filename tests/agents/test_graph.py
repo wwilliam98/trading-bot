@@ -1,0 +1,61 @@
+"""Graph wiring and schema tests — no LLM calls, no network."""
+
+import pytest
+from pydantic import ValidationError
+
+from stock_bot.agents.orchestrator import build_graph
+from stock_bot.agents.state import AnalystReport, Signal, TradeDecision, merge_dicts
+
+EXPECTED_NODES = {
+    "market_context",
+    "quant_analyst",
+    "breadth_trend_analyst",
+    "sentiment_vol_analyst",
+    "credit_macro_analyst",
+    "fundamental_analyst",
+    "research_debate",
+    "risk_manager",
+    "portfolio_manager",
+}
+
+
+def test_graph_compiles_with_all_nodes():
+    graph = build_graph()
+    assert set(graph.get_graph().nodes) >= EXPECTED_NODES
+
+
+def test_analysts_fan_out_and_in():
+    edges = {(e.source, e.target) for e in build_graph().get_graph().edges}
+    analysts = {n for n in EXPECTED_NODES if n.endswith("_analyst")}
+    for analyst in analysts:
+        assert ("market_context", analyst) in edges
+        assert (analyst, "research_debate") in edges
+    assert ("research_debate", "risk_manager") in edges
+    assert ("risk_manager", "portfolio_manager") in edges
+
+
+def test_merge_dicts_reducer():
+    a = {"quant_analyst": 1}
+    b = {"fundamental_analyst": 2}
+    assert merge_dicts(a, b) == {"quant_analyst": 1, "fundamental_analyst": 2}
+
+
+def test_signal_validation_bounds():
+    with pytest.raises(ValidationError):
+        Signal(direction="bullish", confidence=150, reasoning="x")
+    with pytest.raises(ValidationError):
+        Signal(direction="sideways", confidence=50, reasoning="x")
+
+
+def test_trade_decision_rejects_negative_quantity():
+    with pytest.raises(ValidationError):
+        TradeDecision(
+            ticker="AAPL", action="buy", quantity=-5, confidence=80, reasoning="x"
+        )
+
+
+def test_analyst_report_defaults():
+    report = AnalystReport(
+        market_signal=Signal(direction="neutral", confidence=50, reasoning="mixed")
+    )
+    assert report.ticker_signals == {}

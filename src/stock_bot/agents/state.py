@@ -1,0 +1,78 @@
+"""Shared graph state and the structured schemas every LLM output must use."""
+
+from datetime import date
+from typing import Annotated, Literal, TypedDict
+
+from pydantic import BaseModel, Field
+
+Direction = Literal["bullish", "bearish", "neutral"]
+
+
+class Signal(BaseModel):
+    """One analyst opinion: direction, conviction, and a short justification."""
+
+    direction: Direction
+    confidence: int = Field(ge=0, le=100, description="Conviction 0-100")
+    reasoning: str = Field(description="At most three sentences grounded in the given metrics")
+
+
+class AnalystReport(BaseModel):
+    """What every analyst node returns."""
+
+    market_signal: Signal = Field(description="Overall stance from this analyst's domain")
+    ticker_signals: dict[str, Signal] = Field(
+        default_factory=dict, description="Per-ticker signals (per-ticker analysts only)"
+    )
+
+
+class DebateArgument(BaseModel):
+    stance: Literal["bull", "bear"]
+    argument: str = Field(description="The core case, one paragraph")
+    strongest_points: list[str] = Field(description="2-4 bullet points")
+
+
+class RiskAssessment(BaseModel):
+    market_risk_level: Literal["low", "moderate", "elevated", "high"]
+    max_position_pct_override: float | None = Field(
+        default=None,
+        description="Tighter single-position cap (% of equity) than the config default",
+    )
+    vetoed_tickers: dict[str, str] = Field(
+        default_factory=dict, description="Ticker -> reason for refusing new exposure"
+    )
+    notes: str = Field(description="Key risks the portfolio manager must respect")
+
+
+class TradeDecision(BaseModel):
+    ticker: str
+    action: Literal["buy", "sell", "hold"]
+    quantity: int = Field(ge=0, description="Whole shares; 0 for hold")
+    order_type: Literal["market", "limit"] = "market"
+    limit_price: float | None = None
+    stop_loss: float | None = Field(
+        default=None, description="Optional protective stop price for buys"
+    )
+    confidence: int = Field(ge=0, le=100)
+    reasoning: str
+
+
+class PortfolioDecision(BaseModel):
+    market_stance: Direction
+    decisions: list[TradeDecision]
+    summary: str = Field(description="Two or three sentences explaining the overall plan")
+
+
+def merge_dicts(left: dict, right: dict) -> dict:
+    """Reducer that lets parallel analyst nodes write into the same state key."""
+    return {**left, **right}
+
+
+class HedgeFundState(TypedDict, total=False):
+    tickers: list[str]
+    as_of: date | None
+    portfolio: dict  # {"equity": float, "cash": float, "positions": {ticker: {...}}}
+    market_data: dict  # deterministic metrics blobs prepared by market_context
+    analyst_signals: Annotated[dict[str, AnalystReport], merge_dicts]
+    debate: list[DebateArgument]
+    risk_assessment: RiskAssessment
+    portfolio_decision: PortfolioDecision

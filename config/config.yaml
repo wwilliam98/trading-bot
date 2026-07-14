@@ -1,0 +1,46 @@
+# Stock-bot configuration. Secrets live in .env, not here.
+
+watchlist:
+  - AAPL
+  - MSFT
+  - NVDA
+  - GOOGL
+  - AMZN
+  - META
+  - TSLA
+  - SPY
+  - QQQ
+
+# Per-agent Claude models. Agent keys: quant_analyst, breadth_trend_analyst,
+# sentiment_vol_analyst, credit_macro_analyst, fundamental_analyst,
+# bull_researcher, bear_researcher, risk_manager, portfolio_manager.
+models:
+  default: claude-sonnet-5          # $3/$15 per MTok (intro $2/$10 through 2026-08-31)
+  # Uncomment to give specific agents more reasoning power:
+  # portfolio_manager: claude-opus-4-8   # $5/$25 per MTok
+  # risk_manager: claude-opus-4-8
+  # Or cut costs on simpler agents:
+  # sentiment_vol_analyst: claude-haiku-4-5   # $1/$5 per MTok
+  max_tokens: 4096
+
+# Hard risk limits — enforced in code (execution/risk_limits.py), never by the LLM.
+risk:
+  max_position_pct: 10          # max % of equity in a single position
+  max_total_exposure_pct: 90    # max % of equity deployed across all positions
+  max_orders_per_day: 10
+  allow_shorting: false
+  max_drawdown_pct: 20          # circuit breaker: no new buys beyond this account drawdown
+  min_confidence: 60            # skip decisions below this confidence (0-100)
+
+schedule:
+  timezone: America/New_York
+  premarket_analysis: "08:30"
+  market_open_execution: "09:35"
+  end_of_day_report: "16:15"
+
+backtest:
+  initial_cash: 100000
+  commission_per_trade: 0.0
+  slippage_bps: 5
+  benchmark: SPY
+  agent_sample_freq: W-MON      # rebalance cadence for --strategy agents (weekly Mondays)
