@@ -2,7 +2,7 @@
 
 import json
 
-from stock_bot.agents.llm import get_llm
+from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import DebateArgument, HedgeFundState
 
 BULL_PROMPT = """You are the bull researcher at a hedge fund. You are handed every analyst's
@@ -31,13 +31,14 @@ def research_debate(state: HedgeFundState) -> dict:
     """One bull argument, then one bear rebuttal that has seen the bull's case."""
     signals = _signals_digest(state)
 
-    bull_llm = get_llm("bull_researcher").with_structured_output(DebateArgument)
-    bull = bull_llm.invoke(
-        [("system", BULL_PROMPT), ("human", f"Analyst signals:\n{signals}")]
+    bull = invoke_structured(
+        "bull_researcher",
+        DebateArgument,
+        [("system", BULL_PROMPT), ("human", f"Analyst signals:\n{signals}")],
     )
-
-    bear_llm = get_llm("bear_researcher").with_structured_output(DebateArgument)
-    bear = bear_llm.invoke(
+    bear = invoke_structured(
+        "bear_researcher",
+        DebateArgument,
         [
             ("system", BEAR_PROMPT),
             (
@@ -45,6 +46,6 @@ def research_debate(state: HedgeFundState) -> dict:
                 f"Analyst signals:\n{signals}\n\nBull researcher's argument to rebut:\n"
                 f"{bull.model_dump_json(indent=1)}",
             ),
-        ]
+        ],
     )
     return {"debate": [bull, bear]}

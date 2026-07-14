@@ -2,7 +2,7 @@
 
 import json
 
-from stock_bot.agents.llm import get_llm
+from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import AnalystReport
 
 COMMON_RULES = """
@@ -17,11 +17,12 @@ Rules:
 
 def run_analyst(agent_name: str, system_prompt: str, payload: dict) -> AnalystReport:
     """Invoke one analyst LLM with a metrics payload and get a validated AnalystReport."""
-    llm = get_llm(agent_name).with_structured_output(AnalystReport)
     body = json.dumps(payload, indent=1, default=str)
-    return llm.invoke(
+    return invoke_structured(
+        agent_name,
+        AnalystReport,
         [
             ("system", system_prompt + COMMON_RULES),
             ("human", f"Metrics as of the analysis date:\n{body}"),
-        ]
+        ],
     )

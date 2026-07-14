@@ -2,7 +2,7 @@
 
 import json
 
-from stock_bot.agents.llm import get_llm
+from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import HedgeFundState, RiskAssessment
 from stock_bot.config import get_config
 
@@ -35,9 +35,10 @@ def risk_manager(state: HedgeFundState) -> dict:
         "volatility_snapshot": state["market_data"].get("volatility", {}),
         "data_warnings": state["market_data"].get("data_warnings", []),
     }
-    llm = get_llm("risk_manager").with_structured_output(RiskAssessment)
-    assessment = llm.invoke(
-        [("system", RISK_PROMPT), ("human", json.dumps(payload, indent=1, default=str))]
+    assessment = invoke_structured(
+        "risk_manager",
+        RiskAssessment,
+        [("system", RISK_PROMPT), ("human", json.dumps(payload, indent=1, default=str))],
     )
     # Never allow the LLM to loosen the configured cap.
     cap = get_config().risk.max_position_pct

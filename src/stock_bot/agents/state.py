@@ -10,12 +10,22 @@ Direction = Literal["bullish", "bearish", "neutral"]
 
 
 def _parse_if_json_string(value: object) -> object:
-    """Models occasionally emit nested structures as JSON strings — coerce before validating."""
+    """Models occasionally emit nested structures as JSON strings — coerce before validating.
+
+    Uses raw_decode so trailing garbage (e.g. a stray closing brace, which Sonnet has
+    produced in practice) doesn't break the parse. Recurses into dict values and list
+    items so per-entry JSON strings are coerced too.
+    """
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            parsed, _ = json.JSONDecoder().raw_decode(value.lstrip())
         except json.JSONDecodeError:
             return value
+        return parsed
+    if isinstance(value, dict):
+        return {k: _parse_if_json_string(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_parse_if_json_string(v) for v in value]
     return value
 
 
@@ -43,7 +53,11 @@ class AnalystReport(BaseModel):
 class DebateArgument(BaseModel):
     stance: Literal["bull", "bear"]
     argument: str = Field(description="The core case, one paragraph")
-    strongest_points: list[str] = Field(description="2-4 bullet points")
+    strongest_points: list[str] = Field(
+        default_factory=list, description="2-4 bullet points"
+    )
+
+    _coerce = field_validator("strongest_points", mode="before")(_parse_if_json_string)
 
 
 class RiskAssessment(BaseModel):
@@ -55,7 +69,9 @@ class RiskAssessment(BaseModel):
     vetoed_tickers: dict[str, str] = Field(
         default_factory=dict, description="Ticker -> reason for refusing new exposure"
     )
-    notes: str = Field(description="Key risks the portfolio manager must respect")
+    notes: str = Field(default="", description="Key risks the portfolio manager must respect")
+
+    _coerce = field_validator("vetoed_tickers", mode="before")(_parse_if_json_string)
 
 
 class TradeDecision(BaseModel):
@@ -74,7 +90,9 @@ class TradeDecision(BaseModel):
 class PortfolioDecision(BaseModel):
     market_stance: Direction
     decisions: list[TradeDecision]
-    summary: str = Field(description="Two or three sentences explaining the overall plan")
+    summary: str = Field(
+        default="", description="Two or three sentences explaining the overall plan"
+    )
 
     _coerce = field_validator("decisions", mode="before")(_parse_if_json_string)
 

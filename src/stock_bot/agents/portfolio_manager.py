@@ -2,7 +2,7 @@
 
 import json
 
-from stock_bot.agents.llm import get_llm
+from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import HedgeFundState, PortfolioDecision
 from stock_bot.config import get_config
 
@@ -45,8 +45,9 @@ def portfolio_manager(state: HedgeFundState) -> dict:
         "current_portfolio": state.get("portfolio", {}),
         "limits": get_config().risk.model_dump(),
     }
-    llm = get_llm("portfolio_manager").with_structured_output(PortfolioDecision)
-    decision = llm.invoke(
-        [("system", PM_PROMPT), ("human", json.dumps(payload, indent=1, default=str))]
+    decision = invoke_structured(
+        "portfolio_manager",
+        PortfolioDecision,
+        [("system", PM_PROMPT), ("human", json.dumps(payload, indent=1, default=str))],
     )
     return {"portfolio_decision": decision}

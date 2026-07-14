@@ -69,3 +69,22 @@ def test_analyst_report_coerces_json_string_fields():
     )
     assert report.market_signal.direction == "bearish"
     assert report.ticker_signals["AAPL"].confidence == 70
+
+
+def test_analyst_report_coerces_malformed_trailing_garbage():
+    # Seen live: a valid JSON object followed by a stray extra brace / newline.
+    report = AnalystReport(
+        market_signal='{"direction": "bearish", "confidence": 60, "reasoning": "r"}}\n',
+    )
+    assert report.market_signal.direction == "bearish"
+
+
+def test_analyst_report_coerces_per_ticker_json_strings():
+    # Each dict value arriving as its own JSON string must also be coerced.
+    report = AnalystReport(
+        market_signal={"direction": "neutral", "confidence": 50, "reasoning": "r"},
+        ticker_signals={
+            "MSFT": '{"direction": "bearish", "confidence": 55, "reasoning": "r"}',
+        },
+    )
+    assert report.ticker_signals["MSFT"].direction == "bearish"
