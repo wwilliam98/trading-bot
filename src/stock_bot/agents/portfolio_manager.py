@@ -24,7 +24,10 @@ Decision rules:
 - You do not have to trade. In elevated/high risk regimes, doing less is a decision.
 
 Be decisive and internally consistent: your market_stance, the debate winner, and your
-trades should tell one coherent story."""
+trades should tell one coherent story.
+
+Output completeness: ALWAYS populate market_stance (bullish/bearish/neutral) and summary —
+they are required fields, not optional commentary."""
 
 
 def portfolio_manager(state: HedgeFundState) -> dict:
