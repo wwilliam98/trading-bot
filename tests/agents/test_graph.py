@@ -79,6 +79,39 @@ def test_analyst_report_coerces_malformed_trailing_garbage():
     assert report.market_signal.direction == "bearish"
 
 
+def test_enum_fields_normalize_case():
+    signal = Signal(direction="BULLISH", confidence=70, reasoning="r")
+    assert signal.direction == "bullish"
+    decision = TradeDecision(
+        ticker="AAPL", action="BUY", quantity=5, order_type="Market",
+        confidence=80, reasoning="r",
+    )
+    assert decision.action == "buy"
+    assert decision.order_type == "market"
+
+
+def test_coercion_leaves_prose_strings_alone():
+    # Regression: recursion must not JSON-parse prose fields. A reasoning string
+    # starting with a digit ("358x P/E...") was being converted to the number 358.
+    from stock_bot.agents.state import PortfolioDecision
+
+    decision = PortfolioDecision(
+        market_stance="neutral",
+        decisions=[
+            {
+                "ticker": "TSLA",
+                "action": "hold",
+                "quantity": 0,
+                "confidence": 20,
+                "reasoning": "358x P/E and PEG 5.1 leave no margin of safety.",
+            }
+        ],
+        summary="2 buys, 1 hold.",
+    )
+    assert decision.decisions[0].reasoning.startswith("358x")
+    assert decision.summary == "2 buys, 1 hold."
+
+
 def test_analyst_report_coerces_per_ticker_json_strings():
     # Each dict value arriving as its own JSON string must also be coerced.
     report = AnalystReport(

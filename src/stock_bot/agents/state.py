@@ -17,8 +17,13 @@ def _parse_if_json_string(value: object) -> object:
     items so per-entry JSON strings are coerced too.
     """
     if isinstance(value, str):
+        stripped = value.lstrip()
+        # Only parse strings that look like JSON containers. raw_decode would also
+        # "parse" a leading scalar — turning prose like "358x P/E is extreme" into 358.
+        if not stripped.startswith(("{", "[")):
+            return value
         try:
-            parsed, _ = json.JSONDecoder().raw_decode(value.lstrip())
+            parsed, _ = json.JSONDecoder().raw_decode(stripped)
         except json.JSONDecodeError:
             return value
         return parsed
@@ -29,12 +34,19 @@ def _parse_if_json_string(value: object) -> object:
     return value
 
 
+def _lowercase_if_string(value: object) -> object:
+    """Normalize enum-ish fields: models sometimes emit 'BUY' / 'Bullish' etc."""
+    return value.strip().lower() if isinstance(value, str) else value
+
+
 class Signal(BaseModel):
     """One analyst opinion: direction, conviction, and a short justification."""
 
     direction: Direction
     confidence: int = Field(ge=0, le=100, description="Conviction 0-100")
     reasoning: str = Field(description="At most three sentences grounded in the given metrics")
+
+    _lower = field_validator("direction", mode="before")(_lowercase_if_string)
 
 
 class AnalystReport(BaseModel):
@@ -58,6 +70,7 @@ class DebateArgument(BaseModel):
     )
 
     _coerce = field_validator("strongest_points", mode="before")(_parse_if_json_string)
+    _lower = field_validator("stance", mode="before")(_lowercase_if_string)
 
 
 class RiskAssessment(BaseModel):
@@ -72,6 +85,7 @@ class RiskAssessment(BaseModel):
     notes: str = Field(default="", description="Key risks the portfolio manager must respect")
 
     _coerce = field_validator("vetoed_tickers", mode="before")(_parse_if_json_string)
+    _lower = field_validator("market_risk_level", mode="before")(_lowercase_if_string)
 
 
 class TradeDecision(BaseModel):
@@ -86,6 +100,8 @@ class TradeDecision(BaseModel):
     confidence: int = Field(ge=0, le=100)
     reasoning: str
 
+    _lower = field_validator("action", "order_type", mode="before")(_lowercase_if_string)
+
 
 class PortfolioDecision(BaseModel):
     market_stance: Direction
@@ -95,6 +111,7 @@ class PortfolioDecision(BaseModel):
     )
 
     _coerce = field_validator("decisions", mode="before")(_parse_if_json_string)
+    _lower = field_validator("market_stance", mode="before")(_lowercase_if_string)
 
 
 def merge_dicts(left: dict, right: dict) -> dict:

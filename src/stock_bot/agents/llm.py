@@ -45,10 +45,12 @@ def invoke_structured[T: BaseModel](
             return llm.invoke(messages)
         except (ValidationError, OutputParserException) as exc:
             last_error = exc
+            detail = " ".join(str(exc).split())[:300]
             logger.warning(
-                "%s produced invalid structured output (attempt %d/%d) — retrying",
+                "%s produced invalid structured output (attempt %d/%d) — retrying: %s",
                 agent_name,
                 attempt + 1,
                 1 + STRUCTURED_OUTPUT_RETRIES,
+                detail,
             )
     raise last_error  # type: ignore[misc]  # loop always sets it before falling through
