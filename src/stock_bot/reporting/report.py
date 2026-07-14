@@ -95,9 +95,10 @@ def render_decisions(
     if not decision:
         console.print("[red]No portfolio decision produced.[/]")
         return
+    stance = decision.market_stance or "unspecified"
     console.print(
         Panel(
-            f"Stance: {_styled_direction(decision.market_stance)}\n{decision.summary}",
+            f"Stance: {_styled_direction(stance)}\n{decision.summary}",
             title="Portfolio Manager",
             border_style="cyan",
         )
@@ -171,7 +172,8 @@ def save_markdown_report(
     decision = state.get("portfolio_decision")
     if decision:
         lines += [
-            "", "## Portfolio decision", "", f"Stance: **{decision.market_stance}**", "",
+            "", "## Portfolio decision", "",
+            f"Stance: **{decision.market_stance or 'unspecified'}**", "",
             decision.summary, "",
             "| Ticker | Action | Qty | Type | Stop | Confidence | Risk check | Reasoning |",
             "|---|---|---|---|---|---|---|---|",

@@ -79,6 +79,25 @@ def test_analyst_report_coerces_malformed_trailing_garbage():
     assert report.market_signal.direction == "bearish"
 
 
+def test_debate_points_coerce_from_prose_string():
+    from stock_bot.agents.state import DebateArgument
+
+    arg = DebateArgument(
+        stance="bear",
+        argument="a",
+        strongest_points="• Tight HY spreads can gap out\n- Breadth is fraying",
+    )
+    assert arg.strongest_points == ["Tight HY spreads can gap out", "Breadth is fraying"]
+
+
+def test_portfolio_decision_tolerates_missing_stance():
+    from stock_bot.agents.state import PortfolioDecision
+
+    decision = PortfolioDecision(decisions=[])
+    assert decision.market_stance is None
+    assert decision.summary == ""
+
+
 def test_enum_fields_normalize_case():
     signal = Signal(direction="BULLISH", confidence=70, reasoning="r")
     assert signal.direction == "bullish"

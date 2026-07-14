@@ -69,8 +69,17 @@ class DebateArgument(BaseModel):
         default_factory=list, description="2-4 bullet points"
     )
 
-    _coerce = field_validator("strongest_points", mode="before")(_parse_if_json_string)
     _lower = field_validator("stance", mode="before")(_lowercase_if_string)
+
+    @field_validator("strongest_points", mode="before")
+    @classmethod
+    def _coerce_points(cls, value: object) -> object:
+        """Accept a JSON-string list, or split a prose string into bullet lines."""
+        value = _parse_if_json_string(value)
+        if isinstance(value, str):
+            lines = [line.strip("•-* \t") for line in value.splitlines() if line.strip()]
+            return lines or [value]
+        return value
 
 
 class RiskAssessment(BaseModel):
@@ -104,7 +113,11 @@ class TradeDecision(BaseModel):
 
 
 class PortfolioDecision(BaseModel):
-    market_stance: Direction
+    # Optional with None default: the PM occasionally omits it despite prompting, and a
+    # burned retry costs more than rendering "unspecified".
+    market_stance: Direction | None = Field(
+        default=None, description="Overall stance: bullish, bearish, or neutral. Required."
+    )
     decisions: list[TradeDecision]
     summary: str = Field(
         default="", description="Two or three sentences explaining the overall plan"
