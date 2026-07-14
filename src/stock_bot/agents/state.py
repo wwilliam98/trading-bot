@@ -1,11 +1,22 @@
 """Shared graph state and the structured schemas every LLM output must use."""
 
+import json
 from datetime import date
 from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Direction = Literal["bullish", "bearish", "neutral"]
+
+
+def _parse_if_json_string(value: object) -> object:
+    """Models occasionally emit nested structures as JSON strings — coerce before validating."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return value
 
 
 class Signal(BaseModel):
@@ -22,6 +33,10 @@ class AnalystReport(BaseModel):
     market_signal: Signal = Field(description="Overall stance from this analyst's domain")
     ticker_signals: dict[str, Signal] = Field(
         default_factory=dict, description="Per-ticker signals (per-ticker analysts only)"
+    )
+
+    _coerce = field_validator("market_signal", "ticker_signals", mode="before")(
+        _parse_if_json_string
     )
 
 
@@ -60,6 +75,8 @@ class PortfolioDecision(BaseModel):
     market_stance: Direction
     decisions: list[TradeDecision]
     summary: str = Field(description="Two or three sentences explaining the overall plan")
+
+    _coerce = field_validator("decisions", mode="before")(_parse_if_json_string)
 
 
 def merge_dicts(left: dict, right: dict) -> dict:

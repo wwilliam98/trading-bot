@@ -59,3 +59,13 @@ def test_analyst_report_defaults():
         market_signal=Signal(direction="neutral", confidence=50, reasoning="mixed")
     )
     assert report.ticker_signals == {}
+
+
+def test_analyst_report_coerces_json_string_fields():
+    # LLMs occasionally emit nested objects as JSON strings — schema must tolerate it.
+    report = AnalystReport(
+        market_signal='{"direction": "bearish", "confidence": 62, "reasoning": "r"}',
+        ticker_signals='{"AAPL": {"direction": "bullish", "confidence": 70, "reasoning": "r"}}',
+    )
+    assert report.market_signal.direction == "bearish"
+    assert report.ticker_signals["AAPL"].confidence == 70
