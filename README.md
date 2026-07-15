@@ -71,7 +71,9 @@ uv run stockbot schedule                     # weekday scheduler (analysis+repor
 uv run stockbot schedule --execute           # scheduler may submit approved paper orders
 ```
 
-Reports (markdown + equity-curve charts) land in `reports/`.
+Reports (markdown + equity-curve charts) land in `reports/`. New to the terminology?
+Every financial term the bot uses is explained in plain English in
+[docs/financial-terms.md](docs/financial-terms.md).
 
 ### Costs
 
