@@ -12,6 +12,7 @@ through Alpaca. **Paper trading only — this project must never touch a live br
 - Full pipeline (dry-run): `uv run stockbot run`
 - Full pipeline + paper orders: `uv run stockbot run --execute`
 - Account status: `uv run stockbot status`
+- End-of-day report: `uv run stockbot eod`
 - Backtest: `uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy quant`
 - Warm data cache: `uv run stockbot data refresh`
 - Market-hours scheduler: `uv run stockbot schedule`

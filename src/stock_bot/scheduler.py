@@ -70,7 +70,8 @@ def _open_execution_job(console: Console, execute: bool) -> None:
     console.print(f"[green]Submitted {len(result.approved)} paper order(s).[/]")
 
 
-def _eod_report_job(console: Console) -> None:
+def eod_report(console: Console) -> None:
+    """Write today's account snapshot (equity, positions, P&L) to reports/eod_<date>.md."""
     from stock_bot.execution.broker import PaperBroker
 
     console.rule("[bold]End-of-day report")
@@ -119,7 +120,7 @@ def run_scheduler(console: Console, execute: bool = False) -> None:
             _open_execution_job,
             {"execute": execute},
         ),
-        ("end-of-day report", schedule.end_of_day_report, _eod_report_job, {}),
+        ("end-of-day report", schedule.end_of_day_report, eod_report, {}),
     ):
         hour, minute = _hour_minute(hhmm)
         scheduler.add_job(

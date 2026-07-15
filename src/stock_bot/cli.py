@@ -201,6 +201,14 @@ def data_clear() -> None:
 
 
 @app.command()
+def eod() -> None:
+    """Write today's end-of-day account report to reports/ (same as the scheduled job)."""
+    from stock_bot.scheduler import eod_report
+
+    eod_report(console)
+
+
+@app.command()
 def schedule(
     execute: bool = typer.Option(
         False,

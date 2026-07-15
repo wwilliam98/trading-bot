@@ -64,6 +64,7 @@ uv run stockbot analyze AAPL NVDA            # analyst signals for specific tick
 uv run stockbot run                          # full pipeline, DRY-RUN (default)
 uv run stockbot run --execute                # ...and place approved paper orders (confirms first)
 uv run stockbot status                       # paper account equity, positions, open orders
+uv run stockbot eod                          # save today's end-of-day account report
 uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy quant
 uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy agents  # costs API $
 uv run stockbot schedule                     # weekday scheduler (analysis+reports, no orders)
