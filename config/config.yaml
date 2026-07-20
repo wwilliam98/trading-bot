@@ -10,6 +10,14 @@ watchlist:
   - TSLA
   - SPY
   - QQQ
+  - SKHY
+  - V
+  - NDAQ
+  - NFLX
+  - MU
+  - AMD
+  - GS
+  - JPM
 
 # Per-agent Claude models. Agent keys: quant_analyst, breadth_trend_analyst,
 # sentiment_vol_analyst, credit_macro_analyst, fundamental_analyst,
