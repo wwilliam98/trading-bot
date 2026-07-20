@@ -14,6 +14,10 @@ Two modes:
 - **`--strategy agents`** (costs API credits): replays the full LLM pipeline at a weekly cadence.
   The CLI prints a cost estimate and asks for confirmation. Only use when the user explicitly
   wants the LLM strategy evaluated, and warn them about the cost first.
+- **`--strategy portfolio`** (free, needs Alpaca keys): buy-and-hold of the user's *current*
+  paper holdings at their present weights (normalized to 100% invested) vs the benchmark.
+  Answers "did my actual picks beat the index." Note it's hypothetical (holds today's basket
+  over the whole window) and hindsight-tilted (the basket is names that already did well).
 
 ## Interpreting results
 

@@ -160,15 +160,18 @@ def status() -> None:
 def backtest(
     start: str = typer.Option(..., help="Start date YYYY-MM-DD"),
     end: str = typer.Option(..., help="End date YYYY-MM-DD"),
-    strategy: str = typer.Option("quant", help="'quant' (free) or 'agents' (LLM replay, costs $)"),
+    strategy: str = typer.Option(
+        "quant",
+        help="'quant' (free), 'agents' (LLM replay, costs $), or 'portfolio' (your holdings)",
+    ),
 ) -> None:
     """Backtest a strategy over daily bars and report performance vs the benchmark."""
     from stock_bot.backtest.runner import run_backtest
 
     start_date = datetime.strptime(start, "%Y-%m-%d").date()
     end_date = datetime.strptime(end, "%Y-%m-%d").date()
-    if strategy not in ("quant", "agents"):
-        console.print("[red]strategy must be 'quant' or 'agents'[/]")
+    if strategy not in ("quant", "agents", "portfolio"):
+        console.print("[red]strategy must be 'quant', 'agents', or 'portfolio'[/]")
         raise typer.Exit(1)
     run_backtest(start_date, end_date, strategy, console)
 

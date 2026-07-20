@@ -8,7 +8,11 @@ from rich.table import Table
 
 from stock_bot.backtest.engine import run_engine
 from stock_bot.backtest.metrics import benchmark_curve, performance_metrics
-from stock_bot.backtest.strategies import AgentReplayStrategy, QuantMomentumStrategy
+from stock_bot.backtest.strategies import (
+    AgentReplayStrategy,
+    PortfolioBuyHoldStrategy,
+    QuantMomentumStrategy,
+)
 from stock_bot.config import REPORTS_DIR, get_config, get_secrets
 from stock_bot.data.market import get_daily_bars
 
@@ -16,19 +20,45 @@ from stock_bot.data.market import get_daily_bars
 EST_COST_PER_REBALANCE_USD = 0.25
 
 
+def _current_holding_weights(console: Console) -> dict[str, float]:
+    """Current paper positions as weights normalized to 100% invested (stock-picking view)."""
+    from stock_bot.execution.broker import PaperBroker
+
+    try:
+        broker = PaperBroker()
+    except RuntimeError as exc:
+        console.print(f"[red]--strategy portfolio needs Alpaca paper keys: {exc}[/]")
+        raise typer.Exit(1) from None
+    positions = broker.portfolio_state().positions
+    mv = {t: p.market_value for t, p in positions.items() if p.market_value > 0}
+    if not mv:
+        console.print("[red]No open positions to backtest.[/]")
+        raise typer.Exit(1)
+    total = sum(mv.values())
+    return {t: v / total for t, v in mv.items()}
+
+
 def run_backtest(start: date, end: date, strategy_name: str, console: Console) -> None:
-    """Run a backtest and render/save the results. `strategy_name`: 'quant' or 'agents'."""
+    """Run a backtest and render/save the results. strategy: 'quant', 'agents', 'portfolio'."""
     config = get_config()
     watchlist = config.watchlist
     benchmark_symbol = config.backtest.benchmark
 
+    # Portfolio strategy backtests actual holdings, so its universe comes from the broker.
+    holding_weights: dict[str, float] | None = None
+    if strategy_name == "portfolio":
+        holding_weights = _current_holding_weights(console)
+        universe = sorted(holding_weights)
+    else:
+        universe = watchlist
+
     lookback = (date.today() - start).days + 30
     with console.status("Loading price history..."):
         bars = get_daily_bars(
-            list(dict.fromkeys([*watchlist, benchmark_symbol, "SPY"])),
+            list(dict.fromkeys([*universe, benchmark_symbol, "SPY"])),
             lookback_days=max(lookback + 400, 800),
         )
-    missing = [s for s in watchlist if s not in bars]
+    missing = [s for s in universe if s not in bars]
     if missing:
         console.print(f"[yellow]No data for {', '.join(missing)} — excluded.[/]")
     if benchmark_symbol not in bars:
@@ -51,6 +81,15 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
         )
         if not typer.confirm("Proceed?"):
             raise typer.Exit(0)
+    elif strategy_name == "portfolio":
+        # Drop symbols without data and renormalize the remaining weights to 100%.
+        weights = {t: w for t, w in holding_weights.items() if t in bars}
+        total_w = sum(weights.values())
+        weights = {t: w / total_w for t, w in weights.items()}
+        strategy = PortfolioBuyHoldStrategy(weights)
+        console.print("[bold]Holdings backtested (weights normalized to 100% invested):[/]")
+        for ticker in sorted(weights, key=weights.get, reverse=True):
+            console.print(f"  {ticker:6} {weights[ticker] * 100:5.1f}%")
     else:
         strategy = QuantMomentumStrategy(watchlist)
 

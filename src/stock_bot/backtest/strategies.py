@@ -64,6 +64,31 @@ class QuantMomentumStrategy:
         return {symbol: weight for symbol in top}
 
 
+class PortfolioBuyHoldStrategy:
+    """Buy a fixed set of weights on day one and hold — for benchmarking actual holdings.
+
+    Weights should sum to ~1.0 (fully invested); the point is to measure stock selection
+    against the benchmark, not cash drag.
+    """
+
+    name = "portfolio"
+
+    def __init__(self, weights: dict[str, float]):
+        self.weights = weights
+
+    def rebalance_dates(self, trading_days: pd.DatetimeIndex) -> set[pd.Timestamp]:
+        return {trading_days[0]}
+
+    def target_weights(
+        self,
+        as_of: pd.Timestamp,
+        history: dict[str, pd.DataFrame],
+        current_weights: dict[str, float],
+        portfolio_value: float,
+    ) -> dict[str, float]:
+        return {t: w for t, w in self.weights.items() if t in history}
+
+
 class AgentReplayStrategy:
     """Replays the full LLM pipeline at a sampled cadence. Costs API credits.
 

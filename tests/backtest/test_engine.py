@@ -101,6 +101,17 @@ def test_quant_strategy_picks_uptrending_names():
     assert 0 < weights["AAA"] <= 0.2
 
 
+def test_portfolio_buyhold_holds_fixed_weights():
+    from stock_bot.backtest.strategies import PortfolioBuyHoldStrategy
+
+    bars = _bars()
+    strategy = PortfolioBuyHoldStrategy({"AAA": 0.6, "BBB": 0.4})
+    result = run_engine(bars, strategy, START, END, slippage_bps=0)
+    trade_days = {t["date"] for t in result.trades}
+    assert len(trade_days) == 1  # bought once, then held
+    assert {t["symbol"] for t in result.trades} == {"AAA", "BBB"}
+
+
 def test_engine_rejects_empty_window():
     with pytest.raises(ValueError):
         run_engine(_bars(), BuyAndHoldSPY(), date(1990, 1, 1), date(1990, 1, 2))
