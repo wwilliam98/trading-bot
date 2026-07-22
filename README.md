@@ -65,6 +65,8 @@ uv run stockbot run                          # full pipeline, DRY-RUN (default)
 uv run stockbot run --execute                # ...and place approved paper orders (confirms first)
 uv run stockbot status                       # paper account equity, positions, open orders
 uv run stockbot eod                          # save today's end-of-day account report
+uv run stockbot attribution                  # per-analyst hit rate & calibration over time
+uv run stockbot ledger status                # how much decision history has accumulated
 uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy quant
 uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy agents     # costs API $
 uv run stockbot backtest --start 2024-07-01 --end 2026-07-15 --strategy portfolio  # your holdings vs SPY
@@ -88,6 +90,23 @@ The `quant` backtest strategy is deterministic and free.
 `stockbot schedule` is deliberately **not** a 24/7 loop: it runs premarket analysis (8:30 ET),
 a market-open execution pass (9:35 ET), and an end-of-day report (16:15 ET) on weekdays.
 Keep the terminal open, or wire the same commands into Windows Task Scheduler / cron.
+
+## Analyst attribution — does any of this actually work?
+
+Every `run` and `analyze` records its analyst signals and decisions to a SQLite ledger
+(`data/ledger.db`, gitignored). Later, `stockbot attribution` grades each past signal against
+what the price actually did over the next few trading days (per-ticker signals vs the ticker,
+market-level signals vs SPY) and reports, per analyst:
+
+- **hit rate** — how often the analyst pointed the right way,
+- **calibration** — is a "confidence 75" signal actually right ~75% of the time? (a Brier score
+  and an overconfidence gap quantify this — LLMs are often more sure than they are correct),
+- broken down into a confidence-bucket table.
+
+This closes the loop: instead of guessing whether the breadth analyst earns its seat, you
+measure it. Signals need `score_horizon_days` (default 5) trading days to mature before they
+can be graded, so the numbers fill in as history accumulates. Tune the horizon in
+`config.yaml`.
 
 ## Safety rails
 
