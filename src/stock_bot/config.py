@@ -74,12 +74,18 @@ class BacktestConfig(BaseModel):
     agent_sample_freq: str = "W-MON"
 
 
+class LedgerConfig(BaseModel):
+    score_horizon_days: int = 5  # trading days ahead to measure a signal's outcome
+    neutral_band_pct: float = 2.0  # a "neutral" call is correct if |return| <= this
+
+
 class AppConfig(BaseModel):
     watchlist: list[str] = Field(default_factory=lambda: ["SPY", "QQQ"])
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+    ledger: LedgerConfig = Field(default_factory=LedgerConfig)
 
 
 @lru_cache(maxsize=1)

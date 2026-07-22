@@ -22,6 +22,7 @@ def _hour_minute(hhmm: str) -> tuple[int, int]:
 def _premarket_job(console: Console) -> None:
     from stock_bot.agents.orchestrator import run_pipeline
     from stock_bot.data.market import refresh_all
+    from stock_bot.ledger import store
     from stock_bot.reporting.report import save_markdown_report
 
     config = get_config()
@@ -29,6 +30,7 @@ def _premarket_job(console: Console) -> None:
     refresh_all(config.watchlist)
     state = run_pipeline(tickers=config.watchlist)
     console.print(f"Premarket report: {save_markdown_report(state)}")
+    store.record_run(state)  # one signal set per trading day, for later attribution
 
 
 def _open_execution_job(console: Console, execute: bool) -> None:

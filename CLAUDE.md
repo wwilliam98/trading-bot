@@ -13,6 +13,7 @@ through Alpaca. **Paper trading only — this project must never touch a live br
 - Full pipeline + paper orders: `uv run stockbot run --execute`
 - Account status: `uv run stockbot status`
 - End-of-day report: `uv run stockbot eod`
+- Analyst attribution (hit rate / calibration): `uv run stockbot attribution`
 - Backtest: `uv run stockbot backtest --start 2024-01-01 --end 2025-06-30 --strategy quant`
   (strategies: `quant`, `agents`, `portfolio` = current holdings vs benchmark)
 - Warm data cache: `uv run stockbot data refresh`
@@ -29,6 +30,7 @@ through Alpaca. **Paper trading only — this project must never touch a live br
 | `agents/` | LangGraph nodes: 5 analysts → bull/bear debate → risk manager → portfolio manager. Graph wiring in `orchestrator.py` |
 | `execution/` | `broker.py` (paper-only Alpaca wrapper), `risk_limits.py` (hard checks), `portfolio.py` |
 | `backtest/` | Daily-bar engine, performance metrics, quant + agent-replay strategies |
+| `ledger/` | SQLite record of every run's signals/decisions, scored against forward returns for per-analyst attribution (`store.py`, `attribution.py` pure grading, `scoring.py`) |
 | `reporting/` | Rich console output + markdown reports to `reports/` |
 
 **The analyst pattern** (core convention): every analyst = a deterministic metrics layer

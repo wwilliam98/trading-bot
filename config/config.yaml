@@ -52,3 +52,7 @@ backtest:
   slippage_bps: 5
   benchmark: SPY
   agent_sample_freq: W-MON      # rebalance cadence for --strategy agents (weekly Mondays)
+
+ledger:
+  score_horizon_days: 5         # trading days ahead used to grade each analyst signal
+  neutral_band_pct: 2.0         # a "neutral" call counts as correct if |return| <= this

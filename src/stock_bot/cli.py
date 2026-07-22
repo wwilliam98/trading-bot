@@ -17,6 +17,8 @@ app = typer.Typer(
 )
 data_app = typer.Typer(help="Data cache management.")
 app.add_typer(data_app, name="data")
+ledger_app = typer.Typer(help="Decision ledger management.")
+app.add_typer(ledger_app, name="ledger")
 
 console = Console()
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -34,9 +36,20 @@ def _current_portfolio() -> tuple[dict, object | None]:
         return {}, None
 
 
+def _record(state: dict, record: bool) -> None:
+    """Persist a run's signals/decisions to the ledger unless recording was disabled."""
+    if not record:
+        return
+    from stock_bot.ledger import store
+
+    run_id = store.record_run(state)
+    console.print(f"[dim]Recorded to ledger (run {run_id}). See `stockbot attribution`.[/]")
+
+
 @app.command()
 def analyze(
     tickers: list[str] = typer.Argument(..., help="Ticker symbols, e.g. AAPL MSFT"),
+    record: bool = typer.Option(True, help="Record signals/decisions to the ledger."),
 ) -> None:
     """Run the analyst pipeline on specific tickers (no orders are ever placed)."""
     from stock_bot.agents.orchestrator import run_pipeline
@@ -48,6 +61,7 @@ def analyze(
     render_signals(state, console)
     render_decisions(state, console)
     console.print(f"Report saved: [bold]{save_markdown_report(state)}[/]")
+    _record(state, record)
 
 
 @app.command()
@@ -55,6 +69,7 @@ def run(
     execute: bool = typer.Option(
         False, "--execute", help="Actually place approved PAPER orders (asks to confirm)."
     ),
+    record: bool = typer.Option(True, help="Record signals/decisions to the ledger."),
 ) -> None:
     """Full pipeline over the configured watchlist. Dry-run unless --execute is passed."""
     from stock_bot.agents.orchestrator import run_pipeline
@@ -95,6 +110,7 @@ def run(
     render_decisions(state, console, risk_result)
     report_path = save_markdown_report(state, risk_result)
     console.print(f"Report saved: [bold]{report_path}[/]")
+    _record(state, record)
 
     if not execute:
         console.print("[dim]Dry-run complete. Use --execute to place approved paper orders.[/]")
@@ -174,6 +190,54 @@ def backtest(
         console.print("[red]strategy must be 'quant', 'agents', or 'portfolio'[/]")
         raise typer.Exit(1)
     run_backtest(start_date, end_date, strategy, console)
+
+
+@app.command()
+def attribution() -> None:
+    """Score matured analyst signals and report each analyst's hit rate and calibration."""
+    from stock_bot.config import get_config
+    from stock_bot.ledger import store
+    from stock_bot.ledger.attribution import attribution as compute_attribution
+    from stock_bot.ledger.report import render_attribution, save_attribution_markdown
+    from stock_bot.ledger.scoring import score_matured_signals
+
+    horizon = get_config().ledger.score_horizon_days
+    with console.status("Scoring matured signals against forward returns..."):
+        summary = score_matured_signals()
+    console.print(
+        f"[dim]Scored {summary['scored']} newly-matured signal(s); "
+        f"{summary['still_pending']} still awaiting their {horizon}-day horizon.[/]"
+    )
+    result = compute_attribution(store.fetch_scored_signals())
+    render_attribution(result, console, horizon)
+    if result["analysts"]:
+        console.print(f"Report saved: [bold]{save_attribution_markdown(result, horizon)}[/]")
+
+
+@ledger_app.command("status")
+def ledger_status() -> None:
+    """Show how much the decision ledger has accumulated."""
+    from stock_bot.ledger import store
+
+    c = store.counts()
+    if not c["runs"]:
+        console.print("Ledger is empty. Run `stockbot run` or `analyze` to start recording.")
+        return
+    console.print(
+        f"Runs: [bold]{c['runs']}[/] ({c['first_run']} -> {c['last_run']})   "
+        f"Signals: {c['signals']} ({c['signals_scored']} scored, {c['signals_pending']} pending)"
+        f"   Decisions: {c['decisions']}"
+    )
+
+
+@ledger_app.command("clear")
+def ledger_clear() -> None:
+    """Delete the decision ledger database."""
+    from stock_bot.ledger import store
+
+    if typer.confirm("Delete the entire decision ledger? This cannot be undone."):
+        store.clear()
+        console.print("Ledger deleted.")
 
 
 @data_app.command("refresh")
