@@ -98,6 +98,41 @@ def test_portfolio_decision_tolerates_missing_stance():
     assert decision.summary == ""
 
 
+def test_max_additional_shares_sizing():
+    from stock_bot.agents.portfolio_manager import max_additional_shares
+
+    # Equity 100k, 7.5% cap = 7,500 per position.
+    result = max_additional_shares(
+        equity=100_000,
+        cash=50_000,
+        positions={"NVDA": {"market_value": 7_100.0}},  # only 400 of headroom left
+        last_closes={"NVDA": 190.0, "JPM": 325.0, "ZERO": 0.0},
+        cap_pct=7.5,
+    )
+    assert result["NVDA"] == 2  # floor(400 / 190)
+    assert result["JPM"] == 23  # floor(7500 / 325) — no existing position
+    assert result["ZERO"] == 0  # unpriceable -> no buys
+
+
+def test_max_additional_shares_bounds():
+    from stock_bot.agents.portfolio_manager import max_additional_shares
+
+    # Position already over the cap -> 0, never negative.
+    over = max_additional_shares(
+        equity=100_000, cash=50_000,
+        positions={"MU": {"market_value": 9_000.0}},
+        last_closes={"MU": 900.0}, cap_pct=7.5,
+    )
+    assert over["MU"] == 0
+    # Cash is the binding constraint when tighter than the cap headroom.
+    tight_cash = max_additional_shares(
+        equity=100_000, cash=500.0, positions={}, last_closes={"JPM": 325.0}, cap_pct=7.5,
+    )
+    assert tight_cash["JPM"] == 1  # floor(500 / 325), not floor(7500 / 325)
+    # No equity information -> empty (caller omits the hint).
+    assert max_additional_shares(0, 0, {}, {"A": 10.0}, 7.5) == {}
+
+
 def test_enum_fields_normalize_case():
     signal = Signal(direction="BULLISH", confidence=70, reasoning="r")
     assert signal.direction == "bullish"
