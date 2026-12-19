@@ -175,3 +175,35 @@ def test_analyst_report_coerces_per_ticker_json_strings():
         },
     )
     assert report.ticker_signals["MSFT"].direction == "bearish"
+
+
+def test_portfolio_decision_unwraps_nested_decision():
+    from stock_bot.agents.state import PortfolioDecision
+
+    trade = {"ticker": "AAPL", "action": "buy", "quantity": 3, "confidence": 70, "reasoning": "x"}
+    decision = PortfolioDecision.model_validate(
+        {
+            "decisions": {
+                "decisions": [trade],
+                "market_stance": "Bullish",
+                "summary": "Leaning in with the broader tape.",
+            }
+        }
+    )
+    assert [d.ticker for d in decision.decisions] == ["AAPL"]
+    assert decision.market_stance == "bullish"
+    assert decision.summary == "Leaning in with the broader tape."
+
+
+def test_portfolio_decision_unwraps_nested_json_string_and_keeps_top_level_fields():
+    import json
+
+    from stock_bot.agents.state import PortfolioDecision
+
+    inner = {"decisions": [], "market_stance": "bearish", "summary": "inner"}
+    decision = PortfolioDecision.model_validate(
+        {"decisions": json.dumps(inner), "market_stance": "neutral", "summary": "outer"}
+    )
+    assert decision.decisions == []
+    assert decision.market_stance == "neutral"
+    assert decision.summary == "outer"
