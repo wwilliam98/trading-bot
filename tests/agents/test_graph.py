@@ -175,3 +175,19 @@ def test_analyst_report_coerces_per_ticker_json_strings():
         },
     )
     assert report.ticker_signals["MSFT"].direction == "bearish"
+
+
+def test_fundamental_analyst_abstains_for_a_past_date_without_calling_the_llm(monkeypatch):
+    from datetime import date
+
+    from stock_bot.agents.analysts import fundamental
+
+    def no_llm(*args, **kwargs):
+        raise AssertionError("no LLM call for a historical replay")
+
+    monkeypatch.setattr(fundamental, "run_analyst", no_llm)
+    state = {"as_of": date(2024, 3, 4), "market_data": {"fundamentals": {}}}
+    report = fundamental.fundamental_analyst(state)["analyst_signals"]["fundamental_analyst"]
+    assert report.market_signal.direction == "neutral"
+    assert report.market_signal.confidence == 0
+    assert report.ticker_signals == {}

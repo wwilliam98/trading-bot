@@ -4,6 +4,7 @@ Safety invariant: the LLM proposes, this module disposes. Never weaken or bypass
 here without an explicit user request (see .claude/rules/trading-safety.md).
 """
 
+import math
 from dataclasses import dataclass, field
 
 from stock_bot.agents.state import RiskAssessment, TradeDecision
@@ -36,6 +37,10 @@ def apply_risk_limits(
         p.market_value for p in portfolio.positions.values() if p.market_value > 0
     )
     order_budget = max(limits.max_orders_per_day - orders_already_today, 0)
+    # Per-ticker totals already approved this run, so repeat orders for one ticker are checked
+    # together: buys against the position cap, sells against the shares actually held.
+    bought_value: dict[str, float] = {}
+    sold_qty: dict[str, int] = {}
 
     actionable = [d for d in decisions if d.action != "hold" and d.quantity > 0]
     # Highest conviction first so the daily order budget goes to the best ideas.
@@ -49,6 +54,8 @@ def apply_risk_limits(
             position_cap_pct,
             projected_cash,
             projected_long_value,
+            bought_value.get(decision.ticker, 0.0),
+            sold_qty.get(decision.ticker, 0),
         )
         if reason is None and len(result.approved) >= order_budget:
             reason = f"daily order budget exhausted ({limits.max_orders_per_day}/day)"
@@ -59,9 +66,13 @@ def apply_risk_limits(
         if decision.action == "buy":
             projected_cash -= price * decision.quantity
             projected_long_value += price * decision.quantity
+            bought_value[decision.ticker] = bought_value.get(decision.ticker, 0.0) + (
+                price * decision.quantity
+            )
         else:
             projected_cash += price * decision.quantity
             projected_long_value -= min(price * decision.quantity, projected_long_value)
+            sold_qty[decision.ticker] = sold_qty.get(decision.ticker, 0) + decision.quantity
         result.approved.append(decision)
     return result
 
@@ -75,6 +86,8 @@ def _check_one(
     position_cap_pct: float,
     projected_cash: float,
     projected_long_value: float,
+    bought_this_run: float,
+    sold_this_run: int,
 ) -> str | None:
     """Return a rejection reason, or None if the decision passes every check."""
     ticker = decision.ticker
@@ -83,10 +96,11 @@ def _check_one(
         return f"confidence {decision.confidence} below minimum {limits.min_confidence}"
     if risk_assessment and ticker in risk_assessment.vetoed_tickers:
         return f"vetoed by risk manager: {risk_assessment.vetoed_tickers[ticker]}"
-    if ticker not in last_closes or last_closes[ticker] <= 0:
+    price = last_closes.get(ticker)
+    # NaN slips past `<= 0` and every later comparison, then poisons the projected totals.
+    if price is None or not math.isfinite(price) or price <= 0:
         return "no reliable price available"
 
-    price = last_closes[ticker]
     held = portfolio.positions.get(ticker)
 
     if decision.action == "sell":
@@ -94,7 +108,13 @@ def _check_one(
             return "sell rejected: no long position held" + (
                 "" if limits.allow_shorting else " (shorting disabled)"
             )
-        if decision.quantity > held.quantity:
+        remaining = held.quantity - sold_this_run
+        if decision.quantity > remaining:
+            if sold_this_run:
+                return (
+                    f"sell of {decision.quantity} exceeds the {remaining:g} shares left after "
+                    f"{sold_this_run} already sold this run (no shorting)"
+                )
             return f"sell of {decision.quantity} exceeds held {held.quantity:g} shares"
         return None
 
@@ -105,7 +125,7 @@ def _check_one(
             f">= {limits.max_drawdown_pct}% — no new buys"
         )
     order_value = price * decision.quantity
-    existing_value = held.market_value if held else 0.0
+    existing_value = (held.market_value if held else 0.0) + bought_this_run
     cap_value = portfolio.equity * position_cap_pct / 100
     if existing_value + order_value > cap_value:
         return (

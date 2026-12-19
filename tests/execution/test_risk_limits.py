@@ -149,3 +149,43 @@ def test_drawdown_from_peak():
     assert drawdown_from_peak([100, 120, 90]) == 25.0
     assert drawdown_from_peak([100]) is None
     assert drawdown_from_peak([]) is None
+
+
+def test_repeat_buys_of_one_ticker_share_the_position_cap():
+    # Each 6k NVDA buy fits the 10k cap alone; together they would make a 12% position.
+    decisions = [_buy(ticker="NVDA", qty=60, confidence=90), _buy(ticker="NVDA", qty=60)]
+    result = apply_risk_limits(decisions, _portfolio(), LIMITS, PRICES)
+    assert [d.quantity for d in result.approved] == [60]
+    assert "position would be 12.0% of equity" in result.rejected[0][1]
+
+
+def test_repeat_sells_cannot_go_net_short():
+    held = {"AAPL": Position(quantity=100, avg_entry_price=150, market_value=20_000)}
+    decisions = [_sell(qty=60, confidence=90), _sell(qty=60)]
+    result = apply_risk_limits(decisions, _portfolio(positions=held), LIMITS, PRICES)
+    assert [d.quantity for d in result.approved] == [60]
+    assert "40 shares left after 60 already sold" in result.rejected[0][1]
+
+
+def test_repeat_sells_up_to_the_holding_are_allowed():
+    held = {"AAPL": Position(quantity=100, avg_entry_price=150, market_value=20_000)}
+    decisions = [_sell(qty=60, confidence=90), _sell(qty=40)]
+    result = apply_risk_limits(decisions, _portfolio(positions=held), LIMITS, PRICES)
+    assert len(result.approved) == 2
+
+
+def test_non_finite_prices_are_rejected_and_do_not_poison_later_checks():
+    held = {"AAPL": Position(quantity=10, avg_entry_price=150, market_value=2_000)}
+    prices = {**PRICES, "AAPL": float("nan"), "MSFT": float("inf")}
+    decisions = [
+        _sell(ticker="AAPL", qty=10, confidence=95),
+        _buy(ticker="MSFT", qty=1, confidence=90),
+        _buy(ticker="NVDA", qty=50, confidence=80),  # 5k: more than the 1k of cash
+    ]
+    result = apply_risk_limits(
+        decisions, _portfolio(cash=1_000, positions=held), LIMITS, prices
+    )
+    reasons = {d.ticker: r for d, r in result.rejected}
+    assert reasons["AAPL"] == reasons["MSFT"] == "no reliable price available"
+    assert "insufficient cash" in reasons["NVDA"]
+    assert not result.approved
