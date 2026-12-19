@@ -98,9 +98,8 @@ def test_buy_with_no_room_for_one_share_becomes_a_hold():
     assert not result.approved and not result.rejected
 
 
-def test_repeat_buy_with_no_room_left_is_not_passed_to_the_hard_check():
-    # The hard position check compares each buy with the starting holding only, so a second
-    # NVDA buy here would be approved there and take the position to ~16%.
+def test_repeat_buy_with_no_room_left_becomes_a_hold():
+    # 99 NVDA shares fill the 10k cap, so the second buy has no room and is not sent on.
     portfolio = PortfolioState(equity=100_000, cash=100_000)
     sized, result = _sized_and_checked([_buy("NVDA", 100, 90), _buy("NVDA", 60, 80)], portfolio)
     assert sized[0].quantity == 99
@@ -149,6 +148,28 @@ def test_exact_fit_survives_cent_rounding_of_the_state_dict():
     sized, result = _sized_and_checked([_buy("NVDA", 10)], portfolio)
     assert sized[0].quantity == 9
     assert not result.rejected
+
+
+def test_non_finite_prices_get_no_ceiling_and_fund_nothing():
+    ceilings = max_additional_shares(
+        100_000, 50_000, {}, {"AAPL": float("nan"), "MSFT": float("inf")}, cap_pct=10
+    )
+    assert ceilings == {"AAPL": 0, "MSFT": 0}
+
+    # An inf-priced sell ranked first must not count as freeing cash for the buy after it.
+    portfolio = PortfolioState(
+        equity=100_000,
+        cash=1_000,
+        positions={"AAPL": _held(2_000, price=200.0), "SPY": _held(50_000)},
+    )
+    prices = {**PRICES, "AAPL": float("inf")}
+    sell = TradeDecision(ticker="AAPL", action="sell", quantity=10, confidence=95, reasoning="r")
+    decisions = [sell, _buy("NVDA", 50, 80)]
+    sized = fit_buys_to_budget(decisions, portfolio.to_state_dict(), prices, LIMITS, 10)
+    assert sized[1].quantity == 9  # only the real 1k of cash, less slack
+    result = apply_risk_limits(sized, portfolio, LIMITS, prices)
+    assert [d.ticker for d in result.approved] == ["NVDA"]
+    assert result.rejected[0][1] == "no reliable price available"
 
 
 def test_max_additional_shares_respects_exposure_cap():

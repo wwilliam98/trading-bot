@@ -1,6 +1,7 @@
 """Portfolio manager: synthesizes everything into concrete, sized trade decisions."""
 
 import json
+import math
 
 from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import (
@@ -61,7 +62,7 @@ def max_additional_shares(
     if max_exposure_pct is not None:
         budget = _buy_budget(equity, cash, positions, max_exposure_pct)
     for ticker, price in last_closes.items():
-        if not price or price <= 0:
+        if not price or not math.isfinite(price) or price <= 0:
             out[ticker] = 0
             continue
         existing = float((positions.get(ticker) or {}).get("market_value", 0.0))
@@ -105,6 +106,7 @@ def fit_buys_to_budget(
         return (
             d.confidence >= limits.min_confidence
             and d.ticker not in vetoed
+            and math.isfinite(last_closes.get(d.ticker) or 0)
             and (last_closes.get(d.ticker) or 0) > 0
         )
 
