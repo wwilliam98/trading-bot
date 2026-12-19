@@ -1,7 +1,8 @@
 """Fundamental analyst: valuation, quality, and growth per ticker."""
 
 from stock_bot.agents.analysts._base import run_analyst
-from stock_bot.agents.state import HedgeFundState
+from stock_bot.agents.state import AnalystReport, HedgeFundState, Signal
+from stock_bot.data.fundamentals import available_as_of
 
 FUNDAMENTAL_PROMPT = """You are the fundamental analyst at a hedge fund, judging whether
 each company is a quality business at a reasonable price.
@@ -23,6 +24,18 @@ Produce:
 
 
 def fundamental_analyst(state: HedgeFundState) -> dict:
+    as_of = state.get("as_of")
+    if not available_as_of(as_of):
+        # Backtest replay of a past date: abstain (and skip the LLM call) rather than judge
+        # the past on today's fundamentals.
+        report = AnalystReport(
+            market_signal=Signal(
+                direction="neutral",
+                confidence=0,
+                reasoning=f"Abstaining: no point-in-time fundamentals exist for {as_of}.",
+            )
+        )
+        return {"analyst_signals": {"fundamental_analyst": report}}
     payload = {"fundamentals": state["market_data"].get("fundamentals", {})}
     report = run_analyst("fundamental_analyst", FUNDAMENTAL_PROMPT, payload)
     return {"analyst_signals": {"fundamental_analyst": report}}

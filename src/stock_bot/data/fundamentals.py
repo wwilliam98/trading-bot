@@ -1,10 +1,12 @@
 """Company fundamentals snapshot via yfinance (cached daily).
 
 Note: yfinance only exposes *current* fundamentals — there is no free point-in-time
-history, so agent-replay backtests see today's fundamentals (documented limitation).
+history. So for a past `as_of` (agent-replay backtests) nothing is returned rather than
+today's numbers, which would let the backtest see the future.
 """
 
 import logging
+from datetime import date
 
 import pandas as pd
 
@@ -32,8 +34,18 @@ _FIELDS = [
 ]
 
 
-def get_fundamentals(symbols: list[str]) -> dict[str, dict]:
-    """Selected fundamental fields per symbol: {symbol: {field: value|None}}."""
+def available_as_of(as_of: date | None) -> bool:
+    """Whether fundamentals exist for `as_of`: only today's are available, never history."""
+    return as_of is None or as_of >= date.today()
+
+
+def get_fundamentals(symbols: list[str], as_of: date | None = None) -> dict[str, dict]:
+    """Selected fundamental fields per symbol: {symbol: {field: value|None}}.
+
+    Returns {} for a past `as_of`, since only current fundamentals can be fetched.
+    """
+    if not available_as_of(as_of):
+        return {}
 
     def fetch() -> pd.DataFrame:
         import yfinance as yf
