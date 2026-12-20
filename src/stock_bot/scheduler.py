@@ -36,6 +36,7 @@ def _premarket_job(console: Console) -> None:
 def _open_execution_job(console: Console, execute: bool) -> None:
     from stock_bot.agents.orchestrator import run_pipeline
     from stock_bot.execution.broker import PaperBroker
+    from stock_bot.execution.exits import apply_exits_to_state, print_exit_signals
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import save_markdown_report
 
@@ -48,6 +49,9 @@ def _open_execution_job(console: Console, execute: bool) -> None:
         return
     portfolio = broker.portfolio_state()
     state = run_pipeline(tickers=config.watchlist, portfolio=portfolio.to_state_dict())
+    # Hard exit rules replace the PM's call for any holding they fire on.
+    exits = apply_exits_to_state(state, broker, portfolio, config.risk.exits)
+    print_exit_signals(exits, console)
     decision = state.get("portfolio_decision")
     if not decision:
         console.print("[yellow]No decision produced.[/]")
@@ -56,7 +60,7 @@ def _open_execution_job(console: Console, execute: bool) -> None:
         decision.decisions,
         portfolio,
         config.risk,
-        state["market_data"].get("last_closes", {}),
+        {**exits.last_closes, **state["market_data"].get("last_closes", {})},
         risk_assessment=state.get("risk_assessment"),
         orders_already_today=broker.orders_today(),
     )
@@ -68,7 +72,8 @@ def _open_execution_job(console: Console, execute: bool) -> None:
         )
         return
     for approved in result.approved:
-        console.print(f"  {broker.submit(approved)}")
+        rule = exits.exit_tags.get(approved.ticker) if approved.action == "sell" else None
+        console.print(f"  {broker.submit(approved, exit_rule=rule)}")
     console.print(f"[green]Submitted {len(result.approved)} paper order(s).[/]")
 
 

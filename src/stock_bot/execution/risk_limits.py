@@ -94,7 +94,8 @@ def _check_one(
 
     if decision.confidence < limits.min_confidence:
         return f"confidence {decision.confidence} below minimum {limits.min_confidence}"
-    if risk_assessment and ticker in risk_assessment.vetoed_tickers:
+    # A veto refuses new exposure only. Exiting a vetoed holding must stay possible.
+    if decision.action == "buy" and risk_assessment and ticker in risk_assessment.vetoed_tickers:
         return f"vetoed by risk manager: {risk_assessment.vetoed_tickers[ticker]}"
     price = last_closes.get(ticker)
     # NaN slips past `<= 0` and every later comparison, then poisons the projected totals.

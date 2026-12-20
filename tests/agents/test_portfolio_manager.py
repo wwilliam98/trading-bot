@@ -269,3 +269,14 @@ def test_pm_node_sizes_the_llm_decision_before_it_leaves_the_node(monkeypatch):
     assert [d.quantity for d in decisions] == [24, 41]
     result = apply_risk_limits(decisions, portfolio, LIMITS, PRICES)
     assert not result.rejected and len(result.approved) == 2
+
+
+def test_sell_of_vetoed_holding_funds_later_buys():
+    # The vetoed AAPL sell passes the hard checks, so its proceeds count for the NVDA buy.
+    risk = RiskAssessment(market_risk_level="moderate", vetoed_tickers={"AAPL": "earnings"})
+    held = {"AAPL": Position(quantity=10, avg_entry_price=200, market_value=2_000)}
+    portfolio = PortfolioState(equity=100_000, cash=0, positions=held)
+    sell = TradeDecision(ticker="AAPL", action="sell", quantity=10, confidence=90, reasoning="exit")
+    sized, result = _sized_and_checked([sell, _buy("NVDA", 20, 80)], portfolio, risk)
+    assert sized[1].quantity == 19  # 2k of proceeds, less rounding slack, / 100
+    assert not result.rejected and len(result.approved) == 2

@@ -189,3 +189,14 @@ def test_non_finite_prices_are_rejected_and_do_not_poison_later_checks():
     assert reasons["AAPL"] == reasons["MSFT"] == "no reliable price available"
     assert "insufficient cash" in reasons["NVDA"]
     assert not result.approved
+
+
+def test_veto_blocks_buys_but_not_exiting_a_held_position():
+    veto = RiskAssessment(
+        market_risk_level="elevated", vetoed_tickers={"AAPL": "binary event"}, notes="n"
+    )
+    held = {"AAPL": Position(quantity=20, avg_entry_price=190, market_value=4_000)}
+    result = apply_risk_limits(
+        [_sell(qty=20)], _portfolio(positions=held), LIMITS, PRICES, risk_assessment=veto
+    )
+    assert len(result.approved) == 1 and not result.rejected

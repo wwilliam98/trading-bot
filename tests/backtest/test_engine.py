@@ -134,3 +134,35 @@ def test_benchmark_curve_normalized():
     curve = benchmark_curve(close, 100_000)
     assert curve.iloc[0] == 100_000
     assert curve.iloc[-1] == pytest.approx(120_000)
+
+
+class HoldAAPL:
+    name = "hold"
+
+    def rebalance_dates(self, trading_days):
+        return {trading_days[0]}
+
+    def target_weights(self, as_of, history, current_weights, portfolio_value):
+        return {"AAPL": 0.5}
+
+
+def _crash_bars():
+    idx = pd.bdate_range("2025-01-01", periods=60)
+    close = pd.Series([100.0] * 30 + [80.0] * 30, index=idx)
+    frame = pd.DataFrame({"open": close, "high": close, "low": close, "close": close})
+    frame.iloc[30, frame.columns.get_loc("open")] = 100.0
+    return {"AAPL": frame}
+
+
+def test_engine_exit_rules_stop_out_next_open():
+    from stock_bot.config import ExitRulesConfig
+
+    bars = _crash_bars()
+    start, end = date(2025, 1, 1), date(2025, 3, 31)
+    plain = run_engine(bars, HoldAAPL(), start, end, slippage_bps=0)
+    stopped = run_engine(bars, HoldAAPL(), start, end, slippage_bps=0, exit_rules=ExitRulesConfig())
+    assert len(plain.trades) == 1
+    sell = stopped.trades[-1]
+    assert sell["side"] == "sell" and sell["reason"] == "exit rule: hard_stop"
+    assert sell["date"] == bars["AAPL"].index[31].date()  # decided at day-30 close
+    assert stopped.exposure.iloc[-1] == 0

@@ -1,13 +1,18 @@
 """Paper-only Alpaca broker wrapper. There is deliberately no way to reach a live account."""
 
 import logging
+import uuid
 from datetime import datetime, time
+from time import monotonic, sleep
 
 from stock_bot.agents.state import TradeDecision
 from stock_bot.config import get_secrets
+from stock_bot.execution.exit_rules import Fill, exit_order_id
 from stock_bot.execution.portfolio import PortfolioState, Position, drawdown_from_peak
 
 logger = logging.getLogger(__name__)
+
+_CLOSED_STATUSES = {"canceled", "filled", "expired", "rejected", "replaced"}
 
 
 class PaperBroker:
@@ -80,8 +85,16 @@ class PaperBroker:
         )
         return len(orders)
 
-    def submit(self, decision: TradeDecision) -> str:
-        """Place one approved paper order; returns a short human-readable receipt."""
+    def submit(self, decision: TradeDecision, exit_rule: str | None = None) -> str:
+        """Place one approved paper order; returns a short human-readable receipt.
+
+        Buys with a stop_loss attach it as an OTO leg. Market buys use good-till-cancelled
+        so the stop keeps protecting the position after the first day (a leg shares its
+        parent's time in force). Limit buys stay DAY so a stale entry can't fill days later;
+        the code-side hard stop covers those positions. Sells first cancel this ticker's
+        open stop orders, which would otherwise hold the shares, and re-arm the stop for any
+        shares left. `exit_rule` tags the sell so once-per-position rules can see it later.
+        """
         from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
         from alpaca.trading.requests import (
             LimitOrderRequest,
@@ -89,29 +102,136 @@ class PaperBroker:
             StopLossRequest,
         )
 
+        quantity = decision.quantity
+        stop_to_rearm: float | None = None
+        held = 0.0
+        if decision.action == "sell":
+            stop_to_rearm = self._cancel_open_sells(decision.ticker)
+            held = self._held_quantity(decision.ticker)
+            quantity = min(quantity, int(held))
+            if quantity <= 0:
+                return f"SELL {decision.ticker} skipped: no shares left to sell"
+
         side = OrderSide.BUY if decision.action == "buy" else OrderSide.SELL
+        is_limit = decision.order_type == "limit" and bool(decision.limit_price)
         common: dict = {
             "symbol": decision.ticker,
-            "qty": decision.quantity,
+            "qty": quantity,
             "side": side,
             "time_in_force": TimeInForce.DAY,
         }
         if decision.action == "buy" and decision.stop_loss:
             common["order_class"] = OrderClass.OTO
             common["stop_loss"] = StopLossRequest(stop_price=round(decision.stop_loss, 2))
+            if not is_limit:
+                common["time_in_force"] = TimeInForce.GTC
+        if exit_rule:
+            common["client_order_id"] = exit_order_id(exit_rule, uuid.uuid4().hex[:12])
 
-        if decision.order_type == "limit" and decision.limit_price:
+        if is_limit:
             request = LimitOrderRequest(limit_price=round(decision.limit_price, 2), **common)
         else:
             request = MarketOrderRequest(**common)
 
         order = self._client.submit_order(request)
         receipt = (
-            f"{decision.action.upper()} {decision.quantity} {decision.ticker} "
-            f"({decision.order_type}) — order {order.id}, status {order.status}"
+            f"{decision.action.upper()} {quantity} {decision.ticker} "
+            f"({decision.order_type}{f', exit rule {exit_rule}' if exit_rule else ''}) "
+            f"— order {order.id}, status {order.status}"
         )
         logger.info("Submitted paper order: %s", receipt)
+
+        remaining = int(held) - quantity
+        if stop_to_rearm is not None and remaining > 0:
+            receipt += "; " + self._place_stop(decision.ticker, remaining, stop_to_rearm)
         return receipt
+
+    def _cancel_open_sells(self, ticker: str) -> float | None:
+        """Cancel open sell orders for `ticker`; returns the tightest stop price cancelled."""
+        from alpaca.common.exceptions import APIError
+        from alpaca.trading.enums import OrderSide, QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        orders = self._client.get_orders(
+            GetOrdersRequest(
+                status=QueryOrderStatus.OPEN, symbols=[ticker], side=OrderSide.SELL, limit=100
+            )
+        )
+        # A "held" leg waits on an unfilled parent buy and doesn't reserve any shares yet.
+        orders = [o for o in orders if str(getattr(o.status, "value", o.status)) != "held"]
+        cancelled = []
+        for order in orders:
+            try:
+                self._client.cancel_order_by_id(order.id)
+                cancelled.append(order)
+            except APIError as exc:
+                logger.warning("Could not cancel %s order %s: %s", ticker, order.id, exc)
+        for order in cancelled:
+            self._wait_until_closed(order.id)
+        if cancelled:
+            logger.info("Cancelled %d open sell order(s) for %s", len(cancelled), ticker)
+        stops = [float(o.stop_price) for o in cancelled if o.stop_price]
+        return max(stops) if stops else None
+
+    def _wait_until_closed(self, order_id: object, timeout_s: float = 10.0) -> None:
+        """Block until a cancel request settles, so the shares it held are free again."""
+        deadline = monotonic() + timeout_s
+        while monotonic() < deadline:
+            order = self._client.get_order_by_id(order_id)
+            status = str(getattr(order.status, "value", order.status))
+            if status in _CLOSED_STATUSES:
+                return
+            sleep(0.25)
+        logger.warning("Order %s still open after %.0fs", order_id, timeout_s)
+
+    def _held_quantity(self, ticker: str) -> float:
+        from alpaca.common.exceptions import APIError
+
+        try:
+            return max(float(self._client.get_open_position(ticker).qty), 0.0)
+        except APIError:
+            return 0.0  # Alpaca answers 404 when no position is open
+
+    def _place_stop(self, ticker: str, quantity: int, stop_price: float) -> str:
+        """Standalone good-till-cancelled protective stop for shares still held."""
+        from alpaca.trading.enums import OrderSide, TimeInForce
+        from alpaca.trading.requests import StopOrderRequest
+
+        order = self._client.submit_order(
+            StopOrderRequest(
+                symbol=ticker,
+                qty=quantity,
+                side=OrderSide.SELL,
+                time_in_force=TimeInForce.GTC,
+                stop_price=round(stop_price, 2),
+            )
+        )
+        logger.info("Re-armed stop for %d %s at %.2f", quantity, ticker, stop_price)
+        return f"re-armed stop for {quantity} {ticker} at {stop_price:.2f} (order {order.id})"
+
+    def filled_orders(self, ticker: str) -> list[Fill]:
+        """Filled (or partly filled) closed orders for `ticker`, newest first."""
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        orders = self._client.get_orders(
+            GetOrdersRequest(status=QueryOrderStatus.CLOSED, symbols=[ticker], limit=500)
+        )
+        fills = []
+        for o in orders:
+            qty = float(o.filled_qty or 0)
+            when = o.filled_at or o.updated_at or o.submitted_at
+            if qty <= 0 or when is None:
+                continue
+            fills.append(
+                Fill(
+                    side=str(getattr(o.side, "value", o.side)),
+                    quantity=qty,
+                    filled_on=when.date(),
+                    client_order_id=o.client_order_id,
+                )
+            )
+        return fills
 
     def open_orders(self) -> list[dict]:
         from alpaca.trading.enums import QueryOrderStatus

@@ -74,6 +74,7 @@ def run(
     """Full pipeline over the configured watchlist. Dry-run unless --execute is passed."""
     from stock_bot.agents.orchestrator import run_pipeline
     from stock_bot.agents.portfolio_manager import size_decision
+    from stock_bot.execution.exits import apply_exits_to_state, print_exit_signals
     from stock_bot.execution.portfolio import PortfolioState
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import render_decisions, render_signals, save_markdown_report
@@ -87,13 +88,22 @@ def run(
 
     decision = state.get("portfolio_decision")
     risk_result = None
-    if decision and broker is not None:
+    exit_tags: dict[str, str] = {}
+    if broker is not None:
         portfolio_state = broker.portfolio_state()
+        # Hard exit rules replace the PM's call for any holding they fire on.
+        exits = apply_exits_to_state(state, broker, portfolio_state, config.risk.exits)
+        print_exit_signals(exits, console)
+        exit_tags = exits.exit_tags
+        decision = state.get("portfolio_decision")
+        # Holdings off the watchlist get their price from the exit pass.
+        last_closes = {**exits.last_closes, **state["market_data"].get("last_closes", {})}
+    if decision and broker is not None:
         # The pipeline takes minutes, so size again against the snapshot the hard checks use.
         decision = size_decision(
             decision,
             portfolio_state.to_state_dict(),
-            state["market_data"].get("last_closes", {}),
+            last_closes,
             state.get("risk_assessment"),
         )
         state["portfolio_decision"] = decision
@@ -101,7 +111,7 @@ def run(
             decision.decisions,
             portfolio_state,
             config.risk,
-            state["market_data"].get("last_closes", {}),
+            last_closes,
             risk_assessment=state.get("risk_assessment"),
             orders_already_today=broker.orders_today(),
         )
@@ -135,7 +145,8 @@ def run(
         console.print("Aborted — no orders placed.")
         return
     for approved in risk_result.approved:
-        console.print(f"  {broker.submit(approved)}")
+        rule = exit_tags.get(approved.ticker) if approved.action == "sell" else None
+        console.print(f"  {broker.submit(approved, exit_rule=rule)}")
     console.print("[green]Done. Check `stockbot status` for fills.[/]")
 
 
@@ -189,6 +200,9 @@ def backtest(
         "quant",
         help="'quant' (free), 'agents' (LLM replay, costs $), or 'portfolio' (your holdings)",
     ),
+    exits: bool = typer.Option(
+        True, "--exits/--no-exits", help="Apply the hard exit rules from config (risk.exits)."
+    ),
 ) -> None:
     """Backtest a strategy over daily bars and report performance vs the benchmark."""
     from stock_bot.backtest.runner import run_backtest
@@ -198,7 +212,7 @@ def backtest(
     if strategy not in ("quant", "agents", "portfolio"):
         console.print("[red]strategy must be 'quant', 'agents', or 'portfolio'[/]")
         raise typer.Exit(1)
-    run_backtest(start_date, end_date, strategy, console)
+    run_backtest(start_date, end_date, strategy, console, exits=exits)
 
 
 @app.command()

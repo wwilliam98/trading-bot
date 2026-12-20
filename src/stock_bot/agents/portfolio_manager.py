@@ -105,7 +105,7 @@ def fit_buys_to_budget(
     def passes_checks(d: TradeDecision) -> bool:
         return (
             d.confidence >= limits.min_confidence
-            and d.ticker not in vetoed
+            and (d.action != "buy" or d.ticker not in vetoed)
             and math.isfinite(last_closes.get(d.ticker) or 0)
             and (last_closes.get(d.ticker) or 0) > 0
         )
@@ -206,6 +206,9 @@ Decision rules:
   lower-confidence ones are sized down, so make confidence reflect which ideas you want
   funded first.
 - action="sell": only for currently held positions, quantity <= held shares (no shorting).
+- limits.exits are hard exit rules the code applies after you decide (stop-loss, trailing
+  stop, take-profit and "too stretched" trims on held positions). They replace your call for
+  any ticker they fire on. You don't need to copy them, and you may still sell earlier.
 - action="hold": quantity 0 — use it to explicitly record why you're not acting.
 - Prefer market orders; use limit orders only with a clear price rationale. For new buys,
   set stop_loss at a sensible technical level (e.g. below recent support / ~2 ATR).
