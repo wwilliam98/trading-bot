@@ -36,7 +36,12 @@ def _premarket_job(console: Console) -> None:
 def _open_execution_job(console: Console, execute: bool) -> None:
     from stock_bot.agents.orchestrator import run_pipeline
     from stock_bot.execution.broker import PaperBroker
-    from stock_bot.execution.exits import apply_exits_to_state, print_exit_signals
+    from stock_bot.execution.exits import (
+        apply_exits_to_state,
+        exits_only,
+        print_exit_signals,
+        submit_orders,
+    )
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import save_markdown_report
 
@@ -48,7 +53,16 @@ def _open_execution_job(console: Console, execute: bool) -> None:
         console.print(f"[red]Skipping execution run: {exc}[/]")
         return
     portfolio = broker.portfolio_state()
-    state = run_pipeline(tickers=config.watchlist, portfolio=portfolio.to_state_dict())
+    try:
+        state = run_pipeline(tickers=config.watchlist, portfolio=portfolio.to_state_dict())
+    except Exception:
+        # The stops must not depend on the LLM: check them on their own, then fail loudly.
+        console.print("[red]Pipeline failed. Checking the hard exit rules alone.[/]")
+        outcome, result = exits_only(broker, portfolio, config.risk, broker.orders_today())
+        print_exit_signals(outcome, console)
+        if execute and result.approved:
+            submit_orders(broker, result.approved, outcome.exit_tags, console)
+        raise
     # Hard exit rules replace the PM's call for any holding they fire on.
     exits = apply_exits_to_state(state, broker, portfolio, config.risk.exits)
     print_exit_signals(exits, console)
@@ -71,10 +85,8 @@ def _open_execution_job(console: Console, execute: bool) -> None:
             "Start with `stockbot schedule --execute` to place paper orders.[/]"
         )
         return
-    for approved in result.approved:
-        rule = exits.exit_tags.get(approved.ticker) if approved.action == "sell" else None
-        console.print(f"  {broker.submit(approved, exit_rule=rule)}")
-    console.print(f"[green]Submitted {len(result.approved)} paper order(s).[/]")
+    sent = submit_orders(broker, result.approved, exits.exit_tags, console)
+    console.print(f"[green]Submitted {sent} paper order(s).[/]")
 
 
 def eod_report(console: Console) -> None:

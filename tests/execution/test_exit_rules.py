@@ -115,11 +115,22 @@ def test_merge_replaces_pm_call_for_exited_ticker():
     assert tags == {"AAPL": HARD_STOP}
 
 
-def test_merge_keeps_larger_pm_sell():
-    trim = evaluate_exit(_holding(125.0), CFG)  # sells 5
-    merged, tags = merge_exit_decisions([_decision("AAPL", "sell", 8)], [trim])
-    assert [(d.action, d.quantity, d.reasoning) for d in merged] == [("sell", 8, "pm")]
-    assert tags == {}
+def test_merge_grows_trim_to_pm_sell_capped_at_held():
+    trim = evaluate_exit(_holding(125.0), CFG)  # sells 5 of 10
+    pm = [_decision("AAPL", "sell", 4), _decision("AAPL", "sell", 4)]  # 8 in total
+    merged, tags = merge_exit_decisions(pm, [trim])
+    assert [(d.action, d.quantity, d.confidence) for d in merged] == [("sell", 8, 100)]
+    assert tags == {"AAPL": TAKE_PROFIT}
+    oversized, _ = merge_exit_decisions([_decision("AAPL", "sell", 50)], [trim])
+    assert oversized[0].quantity == 10
+
+
+def test_merge_never_defers_a_stop_to_a_pm_sell():
+    stop = evaluate_exit(_holding(90.0), CFG)
+    low_conf = _decision("AAPL", "sell", 20, confidence=10)  # would fail the hard checks
+    merged, tags = merge_exit_decisions([low_conf], [stop])
+    assert [(d.quantity, d.confidence) for d in merged] == [(10, 100)]
+    assert tags == {"AAPL": HARD_STOP}
 
 
 def test_order_id_round_trip():

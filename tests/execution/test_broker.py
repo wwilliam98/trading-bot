@@ -4,19 +4,26 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from alpaca.common.exceptions import APIError
 
 from stock_bot.agents.state import TradeDecision
 from stock_bot.execution.broker import PaperBroker
 from stock_bot.execution.exit_rules import TAKE_PROFIT, rule_from_order_id
 
 
+def _api_error(status: int) -> APIError:
+    http_error = SimpleNamespace(response=SimpleNamespace(status_code=status))
+    return APIError('{"code": 1, "message": "x"}', http_error)
+
+
 class FakeClient:
-    def __init__(self, held_qty=10.0, open_orders=(), closed_orders=()):
+    def __init__(self, held_qty=10.0, open_orders=(), closed_orders=(), fail_on=None):
         self.held_qty = held_qty
         self.open_orders = list(open_orders)
         self.closed_orders = list(closed_orders)
         self.submitted = []
         self.cancelled = []
+        self.fail_on = fail_on  # order class name whose submit raises
 
     def get_orders(self, request):
         status = str(getattr(request.status, "value", request.status))
@@ -29,9 +36,16 @@ class FakeClient:
         return SimpleNamespace(status="canceled")
 
     def get_open_position(self, ticker):
-        return SimpleNamespace(qty=str(self.held_qty))
+        if self.held_qty == 0:
+            raise _api_error(404)
+        if self.held_qty < 0:
+            raise _api_error(503)
+        reserved = sum(r.qty for r in self.submitted if str(r.side.value) == "sell")
+        return SimpleNamespace(qty=str(self.held_qty), qty_available=str(self.held_qty - reserved))
 
     def submit_order(self, request):
+        if self.fail_on and type(request).__name__ == self.fail_on:
+            raise _api_error(403)
         self.submitted.append(request)
         return SimpleNamespace(id=f"order-{len(self.submitted)}", status="accepted")
 
@@ -78,10 +92,11 @@ def test_partial_sell_cancels_stop_and_rearms_it_for_the_rest():
     assert "re-armed stop" in receipt
 
 
-def test_full_sell_does_not_rearm_and_held_legs_are_left_alone():
+def test_full_sell_does_not_rearm_and_leaves_held_legs_and_other_sells_alone():
     stop = SimpleNamespace(id="stop-1", stop_price="181.5", status="new")
     held_leg = SimpleNamespace(id="leg-2", stop_price="170", status="held")
-    client = FakeClient(held_qty=10, open_orders=[stop, held_leg])
+    limit_sell = SimpleNamespace(id="sell-3", stop_price=None, status="new")
+    client = FakeClient(held_qty=10, open_orders=[stop, held_leg, limit_sell])
     _broker(client).submit(_decision("sell", 10))
     assert client.cancelled == ["stop-1"]
     (sell,) = client.submitted
@@ -122,3 +137,51 @@ def test_filled_orders_skips_unfilled(filled_qty):
     assert [(f.side, f.quantity, f.filled_on.isoformat()) for f in fills] == [
         ("buy", 4.0, "2026-03-02")
     ]
+
+
+def test_failed_sell_puts_the_stop_back_on_every_share():
+    stop = SimpleNamespace(id="stop-1", stop_price="181.5", status="new")
+    client = FakeClient(held_qty=10, open_orders=[stop], fail_on="MarketOrderRequest")
+    with pytest.raises(APIError):
+        _broker(client).submit(_decision("sell", 4))
+    (rearm,) = client.submitted
+    assert type(rearm).__name__ == "StopOrderRequest" and rearm.qty == 10
+
+
+def test_position_lookup_error_is_not_mistaken_for_no_position():
+    stop = SimpleNamespace(id="stop-1", stop_price="181.5", status="new")
+    client = FakeClient(held_qty=-1, open_orders=[stop])  # 503 from the positions endpoint
+    with pytest.raises(APIError):
+        _broker(client).submit(_decision("sell", 4))
+    assert not client.submitted  # the stop re-place also failed to read the position
+
+
+def test_failed_rearm_is_reported_not_raised():
+    stop = SimpleNamespace(id="stop-1", stop_price="181.5", status="new")
+    client = FakeClient(held_qty=10, open_orders=[stop], fail_on="StopOrderRequest")
+    receipt = _broker(client).submit(_decision("sell", 4))
+    assert "WARNING: could not re-arm" in receipt and client.submitted[0].qty == 4
+
+
+def test_submit_orders_keeps_going_after_a_failure():
+    from rich.console import Console
+
+    from stock_bot.execution.exits import submit_orders
+
+    class Flaky:
+        def __init__(self):
+            self.calls = []
+
+        def submit(self, decision, exit_rule=None):
+            self.calls.append((decision.ticker, exit_rule))
+            if decision.ticker == "AAPL":
+                raise _api_error(403)
+            return "ok"
+
+    broker = Flaky()
+    decisions = [
+        _decision("sell", 1),
+        TradeDecision(ticker="MSFT", action="sell", quantity=2, confidence=100, reasoning="r"),
+    ]
+    sent = submit_orders(broker, decisions, {"MSFT": TAKE_PROFIT}, Console(quiet=True))
+    assert sent == 1 and broker.calls == [("AAPL", None), ("MSFT", TAKE_PROFIT)]

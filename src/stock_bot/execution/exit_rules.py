@@ -53,6 +53,7 @@ class ExitSignal:
     rule: str
     quantity: int
     reason: str
+    held: int = 0  # whole shares held, the most any merged sell may ask for
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ def evaluate_exit(holding: HoldingSnapshot, cfg: ExitRulesConfig) -> ExitSignal 
             holding.quantity,
             f"hard stop: down {-gain_pct:.1f}% from entry {entry:.2f} "
             f"(limit {cfg.hard_stop_loss_pct:g}%)",
+            holding.quantity,
         )
 
     peak = max(holding.peak_close, entry) if _finite(holding.peak_close) else entry
@@ -104,6 +106,7 @@ def evaluate_exit(holding: HoldingSnapshot, cfg: ExitRulesConfig) -> ExitSignal 
             holding.quantity,
             f"trailing stop: {drop_pct:.1f}% below peak close {peak:.2f} "
             f"(limit {cfg.trailing_stop_pct:g}%)",
+            holding.quantity,
         )
 
     fired = holding.rules_already_fired
@@ -120,6 +123,7 @@ def evaluate_exit(holding: HoldingSnapshot, cfg: ExitRulesConfig) -> ExitSignal 
                 qty,
                 f"take profit: up {gain_pct:.1f}% (target {cfg.take_profit_pct:g}%), "
                 f"selling {cfg.take_profit_sell_fraction:.0%}",
+                holding.quantity,
             )
 
     if (
@@ -139,6 +143,7 @@ def evaluate_exit(holding: HoldingSnapshot, cfg: ExitRulesConfig) -> ExitSignal 
                 qty,
                 f"stretched: up {gain_pct:.1f}%, Bollinger z {holding.bollinger_zscore:.2f}, "
                 f"RSI {holding.rsi14:.0f}, selling {cfg.stretch_sell_fraction:.0%}",
+                holding.quantity,
             )
     return None
 
@@ -153,34 +158,43 @@ def merge_exit_decisions(
 ) -> tuple[list[TradeDecision], dict[str, str]]:
     """Replace the PM's decisions for every ticker an exit rule fired on.
 
-    The PM's own sell is kept only when it sells more shares than the rule. Returns the
-    merged decisions and {ticker: rule} for the exit sells that were used.
+    Each such ticker gets exactly one market sell, tagged with the rule. When the PM wanted
+    to sell more than a trim, that sell grows to the PM's total, capped at the shares held,
+    so a PM sell the hard checks would reject can never suppress the rule. Returns the
+    merged decisions and {ticker: rule} for every exit sell.
     """
     by_ticker = {s.ticker: s for s in signals}
-    pm_sells = {
-        d.ticker: d.quantity for d in pm_decisions if d.action == "sell" and d.ticker in by_ticker
-    }
+    pm_sold: dict[str, int] = {}
+    for d in pm_decisions:
+        if d.action == "sell" and d.ticker in by_ticker:
+            pm_sold[d.ticker] = pm_sold.get(d.ticker, 0) + d.quantity
     merged = [d for d in pm_decisions if d.ticker not in by_ticker]
     tags: dict[str, str] = {}
     for ticker, signal in by_ticker.items():
-        pm_qty = pm_sells.get(ticker, 0)
-        if pm_qty > signal.quantity:
-            merged.extend(d for d in pm_decisions if d.ticker == ticker and d.action == "sell")
-            continue
-        merged.append(exit_decision(signal))
+        quantity = signal.quantity
+        pm_qty = pm_sold.get(ticker, 0)
+        if pm_qty > quantity:
+            quantity = min(pm_qty, max(signal.held, signal.quantity))
+        merged.append(exit_decision(signal, quantity))
         tags[ticker] = signal.rule
     return merged, tags
 
 
-def exit_decision(signal: ExitSignal) -> TradeDecision:
+def exit_decision(signal: ExitSignal, quantity: int | None = None) -> TradeDecision:
     """A market sell for an exit signal. Confidence 100: rules are not opinions."""
+    quantity = signal.quantity if quantity is None else quantity
+    extra = (
+        f" Sized up to {quantity} shares to include the PM's own sell."
+        if quantity > signal.quantity
+        else ""
+    )
     return TradeDecision(
         ticker=signal.ticker,
         action="sell",
-        quantity=signal.quantity,
+        quantity=quantity,
         order_type="market",
         confidence=100,
-        reasoning=f"[exit rule: {signal.rule}] {signal.reason}",
+        reasoning=f"[exit rule: {signal.rule}] {signal.reason}.{extra}",
     )
 
 

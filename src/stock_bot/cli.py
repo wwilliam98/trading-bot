@@ -74,7 +74,11 @@ def run(
     """Full pipeline over the configured watchlist. Dry-run unless --execute is passed."""
     from stock_bot.agents.orchestrator import run_pipeline
     from stock_bot.agents.portfolio_manager import size_decision
-    from stock_bot.execution.exits import apply_exits_to_state, print_exit_signals
+    from stock_bot.execution.exits import (
+        apply_exits_to_state,
+        print_exit_signals,
+        submit_orders,
+    )
     from stock_bot.execution.portfolio import PortfolioState
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import render_decisions, render_signals, save_markdown_report
@@ -82,8 +86,14 @@ def run(
     config = get_config()
     portfolio_dict, broker = _current_portfolio()
 
-    with console.status("Running hedge-fund pipeline on the watchlist..."):
-        state = run_pipeline(tickers=config.watchlist, portfolio=portfolio_dict)
+    try:
+        with console.status("Running hedge-fund pipeline on the watchlist..."):
+            state = run_pipeline(tickers=config.watchlist, portfolio=portfolio_dict)
+    except Exception:
+        # The stops must not depend on the LLM: check them on their own, then fail loudly.
+        console.print("[red]The analysis pipeline failed. Checking the hard exit rules alone.[/]")
+        _run_exits_only(broker, execute)
+        raise
     render_signals(state, console)
 
     decision = state.get("portfolio_decision")
@@ -144,10 +154,29 @@ def run(
     if not typer.confirm("Submit these PAPER orders to Alpaca?"):
         console.print("Aborted — no orders placed.")
         return
-    for approved in risk_result.approved:
-        rule = exit_tags.get(approved.ticker) if approved.action == "sell" else None
-        console.print(f"  {broker.submit(approved, exit_rule=rule)}")
+    submit_orders(broker, risk_result.approved, exit_tags, console)
     console.print("[green]Done. Check `stockbot status` for fills.[/]")
+
+
+def _run_exits_only(broker: object | None, execute: bool) -> None:
+    """Exit-rule sells without the LLM pipeline. Still dry-run unless --execute + confirm."""
+    from stock_bot.execution.exits import exits_only, print_exit_signals, submit_orders
+
+    if broker is None:
+        return
+    portfolio = broker.portfolio_state()
+    outcome, result = exits_only(broker, portfolio, get_config().risk, broker.orders_today())
+    print_exit_signals(outcome, console)
+    for decision, reason in result.rejected:
+        console.print(f"  [yellow]Rejected {decision.ticker}: {reason}[/]")
+    if not result.approved:
+        console.print("No exit rule fired.")
+        return
+    if not execute:
+        console.print("[dim]Dry-run: use --execute to place these exit sells.[/]")
+        return
+    if typer.confirm(f"Submit {len(result.approved)} exit-rule PAPER sell(s) to Alpaca?"):
+        submit_orders(broker, result.approved, outcome.exit_tags, console)
 
 
 @app.command()

@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 FETCH_YEARS = 6  # cache a generous window once, slice locally afterwards
 BAR_COLUMNS = ["open", "high", "low", "close", "volume"]
 BARS_TTL = 12 * cache.HOUR
+# Cache key prefix. Bumped when bars became split/dividend adjusted, so raw caches are ignored.
+BARS_KEY = "bars_adj_"
 
 # Symbols used by the breadth / volatility / macro metrics beyond the watchlist.
 SECTOR_ETFS = ["XLK", "XLF", "XLV", "XLE", "XLI", "XLY", "XLP", "XLU", "XLB", "XLRE", "XLC"]
@@ -42,6 +44,7 @@ def _slice(df: pd.DataFrame, as_of: date | None, lookback_days: int) -> pd.DataF
 
 
 def _fetch_bars_alpaca(symbols: list[str]) -> dict[str, pd.DataFrame]:
+    from alpaca.data.enums import Adjustment
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
@@ -53,6 +56,9 @@ def _fetch_bars_alpaca(symbols: list[str]) -> dict[str, pd.DataFrame]:
     request = StockBarsRequest(
         symbol_or_symbols=symbols,
         timeframe=TimeFrame.Day,
+        # Adjusted like the yfinance fallback. Raw bars jump N-fold across a split, which
+        # breaks every indicator and would trip the exit rules on a split day.
+        adjustment=Adjustment.ALL,
         start=datetime.now() - timedelta(days=FETCH_YEARS * 365),
         end=datetime.now() - timedelta(minutes=16),  # free tier: no last-15-min SIP data
     )
@@ -95,7 +101,7 @@ def _load_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
     frames: dict[str, pd.DataFrame] = {}
     misses: list[str] = []
     for symbol in symbols:
-        key = f"bars_{symbol}"
+        key = f"{BARS_KEY}{symbol}"
         if cache.is_fresh(key, BARS_TTL):
             cached = cache.load(key)
             if cached is not None:
@@ -117,11 +123,11 @@ def _load_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
             except Exception as exc:
                 logger.warning("yfinance bars failed for %s: %s", still_missing, exc)
         for symbol, df in fetched.items():
-            cache.store(f"bars_{symbol}", df)
+            cache.store(f"{BARS_KEY}{symbol}", df)
             frames[symbol] = df
         for symbol in misses:
             if symbol not in frames:
-                stale = cache.load(f"bars_{symbol}")
+                stale = cache.load(f"{BARS_KEY}{symbol}")
                 if stale is not None:
                     logger.warning("Using stale bars for %s", symbol)
                     frames[symbol] = stale

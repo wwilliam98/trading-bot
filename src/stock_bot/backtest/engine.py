@@ -123,14 +123,14 @@ def run_engine(
                 qty * opens.get(sym, _last_known(bars[sym], day)) for sym, qty in shares.items()
             )
             for sym in sorted(set(shares) | set(pending_weights)):
-                if sym in exited_today:
-                    continue  # the exit rule replaces the strategy's call for this symbol
                 price = opens.get(sym)
                 if price is None or price <= 0:
                     continue  # can't trade what didn't print an open today
                 target_qty = int(pending_weights.get(sym, 0.0) * open_equity / price)
                 delta = target_qty - shares.get(sym, 0)
-                if delta == 0:
+                # After an exit sell the strategy may only sell further that day, as live
+                # (an exit sell grows to the PM's larger sell but is never bought back).
+                if delta == 0 or (sym in exited_today and delta > 0):
                     continue
                 trade(day, sym, delta, price, None)
             pending_weights = None
