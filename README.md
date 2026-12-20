@@ -117,8 +117,8 @@ can be graded, so the numbers fill in as history accumulates. Tune the horizon i
   confidence, and a drawdown circuit breaker that blocks new buys.
 - Orders require the explicit `--execute` flag everywhere; interactive runs also confirm.
 - Backtests are point-in-time: strategies only see data up to the decision date and fill at
-  the *next* open. (Known limitation: fundamentals have no free historical snapshots, so
-  agent-replay backtests see current fundamentals.)
+  the *next* open. Fundamentals have no free historical snapshots, so in agent-replay
+  backtests the fundamental analyst abstains rather than see today's numbers.
 
 ## Development
 

@@ -73,6 +73,7 @@ def run(
 ) -> None:
     """Full pipeline over the configured watchlist. Dry-run unless --execute is passed."""
     from stock_bot.agents.orchestrator import run_pipeline
+    from stock_bot.agents.portfolio_manager import size_decision
     from stock_bot.execution.portfolio import PortfolioState
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import render_decisions, render_signals, save_markdown_report
@@ -88,6 +89,14 @@ def run(
     risk_result = None
     if decision and broker is not None:
         portfolio_state = broker.portfolio_state()
+        # The pipeline takes minutes, so size again against the snapshot the hard checks use.
+        decision = size_decision(
+            decision,
+            portfolio_state.to_state_dict(),
+            state["market_data"].get("last_closes", {}),
+            state.get("risk_assessment"),
+        )
+        state["portfolio_decision"] = decision
         risk_result = apply_risk_limits(
             decision.decisions,
             portfolio_state,

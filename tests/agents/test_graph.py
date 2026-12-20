@@ -207,3 +207,19 @@ def test_portfolio_decision_unwraps_nested_json_string_and_keeps_top_level_field
     assert decision.decisions == []
     assert decision.market_stance == "neutral"
     assert decision.summary == "outer"
+
+
+def test_fundamental_analyst_abstains_for_a_past_date_without_calling_the_llm(monkeypatch):
+    from datetime import date
+
+    from stock_bot.agents.analysts import fundamental
+
+    def no_llm(*args, **kwargs):
+        raise AssertionError("no LLM call for a historical replay")
+
+    monkeypatch.setattr(fundamental, "run_analyst", no_llm)
+    state = {"as_of": date(2024, 3, 4), "market_data": {"fundamentals": {}}}
+    report = fundamental.fundamental_analyst(state)["analyst_signals"]["fundamental_analyst"]
+    assert report.market_signal.direction == "neutral"
+    assert report.market_signal.confidence == 0
+    assert report.ticker_signals == {}
