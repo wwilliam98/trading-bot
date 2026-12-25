@@ -19,6 +19,7 @@ from stock_bot.execution.exit_rules import (
     exit_order_id,
     merge_exit_decisions,
     position_opened_on,
+    rebuy_cooldowns,
     rule_from_order_id,
     rules_fired_since,
 )
@@ -176,3 +177,18 @@ def test_build_snapshot_peak_since_open():
     assert snap.rsi14 is not None and snap.bollinger_zscore is not None
     # Unknown open date: the trail starts from entry / today, never an older peak.
     assert build_snapshot("AAPL", 7.0, 110.0, bars, None).peak_close == 130.0
+
+
+def test_rebuy_cooldown_after_any_stop_but_not_after_trims():
+    today = date(2026, 4, 10)
+    fills = [
+        Fill("sell", 10, date(2026, 4, 6), exit_order_id(HARD_STOP, "a"), ticker="AAPL"),
+        Fill("sell", 5, date(2026, 4, 8), "broker-leg", ticker="MSFT", order_type="stop"),
+        Fill("sell", 5, date(2026, 4, 8), exit_order_id(TAKE_PROFIT, "b"), ticker="NVDA"),
+        Fill("sell", 5, date(2026, 4, 2), exit_order_id(TRAILING_STOP, "c"), ticker="AMD"),
+        Fill("sell", 5, date(2026, 4, 8), "pm-sell", ticker="JPM", order_type="market"),
+    ]
+    cooldowns = rebuy_cooldowns(fills, today, 7)
+    assert set(cooldowns) == {"AAPL", "MSFT"}  # AMD's stop was 8 days ago
+    assert "buys allowed again from 2026-04-13" in cooldowns["AAPL"]
+    assert rebuy_cooldowns(fills, today, None) == {}

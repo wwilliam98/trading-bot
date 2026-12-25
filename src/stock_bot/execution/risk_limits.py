@@ -25,8 +25,12 @@ def apply_risk_limits(
     last_closes: dict[str, float],
     risk_assessment: RiskAssessment | None = None,
     orders_already_today: int = 0,
+    blocked_buys: dict[str, str] | None = None,
 ) -> RiskCheckResult:
-    """Filter LLM decisions through every hard limit; returns approved + rejected(reason)."""
+    """Filter LLM decisions through every hard limit; returns approved + rejected(reason).
+
+    `blocked_buys` ({ticker: reason}) refuses buys only, e.g. a re-buy cooldown after a stop.
+    """
     result = RiskCheckResult()
     position_cap_pct = limits.max_position_pct
     if risk_assessment and risk_assessment.max_position_pct_override is not None:
@@ -45,7 +49,10 @@ def apply_risk_limits(
     actionable = [d for d in decisions if d.action != "hold" and d.quantity > 0]
     # Highest conviction first so the daily order budget goes to the best ideas.
     for decision in sorted(actionable, key=lambda d: d.confidence, reverse=True):
-        reason = _check_one(
+        reason = None
+        if decision.action == "buy" and blocked_buys and decision.ticker in blocked_buys:
+            reason = blocked_buys[decision.ticker]
+        reason = reason or _check_one(
             decision,
             portfolio,
             limits,

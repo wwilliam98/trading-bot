@@ -53,6 +53,7 @@ risk:
     stretch_zscore: 2.5           #   Bollinger z-score above this AND
     stretch_rsi: 75               #   RSI(14) above this; sells stretch_sell_fraction once
     stretch_sell_fraction: 0.25
+    rebuy_cooldown_days: 7        # no re-buy for 7 calendar days after any stop sells a ticker
 
 schedule:
   timezone: America/New_York

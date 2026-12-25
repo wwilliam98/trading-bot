@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Collection
 
 from stock_bot.agents.llm import invoke_structured
 from stock_bot.agents.state import (
@@ -164,11 +165,16 @@ def size_decision(
     portfolio: dict,
     last_closes: dict[str, float],
     risk: RiskAssessment | None,
+    blocked_buys: Collection[str] = (),
 ) -> PortfolioDecision:
-    """The PM decision with its buys sized to fit the given account snapshot."""
+    """The PM decision with its buys sized to fit the given account snapshot.
+
+    `blocked_buys` are tickers whose buys the hard checks will refuse (re-buy cooldown), so
+    they use no budget, like vetoed ones.
+    """
     if not portfolio.get("equity"):
         return decision
-    vetoed = set(risk.vetoed_tickers) if risk else set()
+    vetoed = (set(risk.vetoed_tickers) if risk else set()) | set(blocked_buys)
     sized = fit_buys_to_budget(
         decision.decisions,
         portfolio,

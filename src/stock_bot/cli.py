@@ -5,6 +5,7 @@ from datetime import datetime
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from stock_bot.config import get_config
@@ -99,12 +100,13 @@ def run(
     decision = state.get("portfolio_decision")
     risk_result = None
     exit_tags: dict[str, str] = {}
+    cooldowns: dict[str, str] = {}
     if broker is not None:
         portfolio_state = broker.portfolio_state()
         # Hard exit rules replace the PM's call for any holding they fire on.
         exits = apply_exits_to_state(state, broker, portfolio_state, config.risk.exits)
         print_exit_signals(exits, console)
-        exit_tags = exits.exit_tags
+        exit_tags, cooldowns = exits.exit_tags, exits.cooldowns
         decision = state.get("portfolio_decision")
         # Holdings off the watchlist get their price from the exit pass.
         last_closes = {**exits.last_closes, **state["market_data"].get("last_closes", {})}
@@ -115,6 +117,7 @@ def run(
             portfolio_state.to_state_dict(),
             last_closes,
             state.get("risk_assessment"),
+            blocked_buys=cooldowns,
         )
         state["portfolio_decision"] = decision
         risk_result = apply_risk_limits(
@@ -124,6 +127,7 @@ def run(
             last_closes,
             risk_assessment=state.get("risk_assessment"),
             orders_already_today=broker.orders_today(),
+            blocked_buys=cooldowns,
         )
     elif decision:
         # No broker: still show what the hard limits would say against a nominal account.
@@ -154,7 +158,8 @@ def run(
     if not typer.confirm("Submit these PAPER orders to Alpaca?"):
         console.print("Aborted — no orders placed.")
         return
-    submit_orders(broker, risk_result.approved, exit_tags, console)
+    if submit_orders(broker, risk_result.approved, exit_tags, console):
+        raise typer.Exit(1)
     console.print("[green]Done. Check `stockbot status` for fills.[/]")
 
 
@@ -168,7 +173,7 @@ def _run_exits_only(broker: object | None, execute: bool) -> None:
     outcome, result = exits_only(broker, portfolio, get_config().risk, broker.orders_today())
     print_exit_signals(outcome, console)
     for decision, reason in result.rejected:
-        console.print(f"  [yellow]Rejected {decision.ticker}: {reason}[/]")
+        console.print(f"  [yellow]Rejected {decision.ticker}:[/] {escape(reason)}")
     if not result.approved:
         console.print("No exit rule fired.")
         return

@@ -120,6 +120,7 @@ can be graded, so the numbers fill in as history accumulates. Tune the horizon i
   since entry; sell half once at +25%; sell a quarter once when up 10%+ and overextended
   (Bollinger z > 2.5, RSI > 75). They replace the PM's call for that ticker, still pass the
   hard limits, and run even if the LLM pipeline fails. Buy stop-losses are good-till-cancelled.
+  After any stop sells a ticker, new buys of it are refused for `rebuy_cooldown_days` (7).
   Compare with `stockbot backtest ... --exits` vs `--no-exits`.
 - Orders require the explicit `--execute` flag everywhere; interactive runs also confirm.
 - Backtests are point-in-time: strategies only see data up to the decision date and fill at

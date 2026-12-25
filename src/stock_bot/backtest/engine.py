@@ -6,13 +6,13 @@ computed on a close can never be filled at that same close.
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Protocol
 
 import pandas as pd
 
 from stock_bot.config import ExitRulesConfig
-from stock_bot.execution.exit_rules import build_snapshot, evaluate_exit
+from stock_bot.execution.exit_rules import FULL_STOPS, build_snapshot, evaluate_exit
 
 
 class Strategy(Protocol):
@@ -76,6 +76,7 @@ def run_engine(
     opened_on: dict[str, date] = {}
     fired: dict[str, set[str]] = {}
     pending_exits: dict[str, tuple[int, str]] = {}
+    cooldown_until: dict[str, date] = {}  # no re-buys before this date after a stop
 
     def trade(day: pd.Timestamp, sym: str, delta: int, price: float, reason: str | None) -> None:
         nonlocal cash
@@ -115,6 +116,8 @@ def run_engine(
             fired.setdefault(sym, set()).add(rule)
             trade(day, sym, -qty, price, f"exit rule: {rule}")
             exited_today.add(sym)
+            if rule in FULL_STOPS and exit_rules.rebuy_cooldown_days:
+                cooldown_until[sym] = day.date() + timedelta(days=exit_rules.rebuy_cooldown_days)
         pending_exits = {}
 
         # 1b. Execute weights decided at the previous close, at today's open.
@@ -132,6 +135,8 @@ def run_engine(
                 # (an exit sell grows to the PM's larger sell but is never bought back).
                 if delta == 0 or (sym in exited_today and delta > 0):
                     continue
+                if delta > 0 and day.date() < cooldown_until.get(sym, day.date()):
+                    continue  # re-buy cooldown after a stop
                 trade(day, sym, delta, price, None)
             pending_weights = None
 

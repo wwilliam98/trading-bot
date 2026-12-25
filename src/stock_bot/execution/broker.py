@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from time import monotonic, sleep
 
 from stock_bot.agents.state import TradeDecision
@@ -266,21 +266,38 @@ class PaperBroker:
         from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
 
-        orders = self._client.get_orders(
+        return self._fills(
             GetOrdersRequest(status=QueryOrderStatus.CLOSED, symbols=[ticker], limit=500)
         )
+
+    def recent_sell_fills(self, days: int) -> list[Fill]:
+        """Filled sells across all tickers submitted in the last `days` calendar days."""
+        from alpaca.trading.enums import OrderSide, QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        after = datetime.combine(datetime.now().date() - timedelta(days=days), time.min)
+        return self._fills(
+            GetOrdersRequest(
+                status=QueryOrderStatus.CLOSED, side=OrderSide.SELL, after=after, limit=500
+            )
+        )
+
+    def _fills(self, request: object) -> list[Fill]:
         fills = []
-        for o in orders:
+        for o in self._client.get_orders(request):
             qty = float(o.filled_qty or 0)
             when = o.filled_at or o.updated_at or o.submitted_at
             if qty <= 0 or when is None:
                 continue
+            order_type = getattr(o, "type", None) or getattr(o, "order_type", None)
             fills.append(
                 Fill(
                     side=_enum_str(o.side),
                     quantity=qty,
                     filled_on=when.date(),
                     client_order_id=o.client_order_id,
+                    ticker=str(getattr(o, "symbol", "") or ""),
+                    order_type=_enum_str(order_type) if order_type is not None else None,
                 )
             )
         return fills

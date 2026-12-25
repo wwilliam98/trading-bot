@@ -7,15 +7,22 @@ import pandas as pd
 from stock_bot.agents.state import PortfolioDecision, TradeDecision
 from stock_bot.config import ExitRulesConfig, RiskConfig
 from stock_bot.execution import exits
-from stock_bot.execution.exit_rules import HARD_STOP, Fill
+from stock_bot.execution.exit_rules import HARD_STOP, TAKE_PROFIT, Fill, exit_order_id
 from stock_bot.execution.portfolio import PortfolioState, Position
+from stock_bot.execution.risk_limits import apply_risk_limits
 
 TODAY = date(2025, 6, 30)
 
 
 class Fills:
+    def __init__(self, recent_sells=()):
+        self.recent_sells = list(recent_sells)
+
     def filled_orders(self, ticker):
         return [Fill("buy", 10, date(2025, 6, 2))]
+
+    def recent_sell_fills(self, days):
+        return self.recent_sells
 
 
 def _bars(last_close: float) -> pd.DataFrame:
@@ -76,6 +83,9 @@ def test_missing_order_history_keeps_stops_but_skips_trims(monkeypatch):
         def filled_orders(self, ticker):
             raise ConnectionError("down")
 
+        def recent_sell_fills(self, days):
+            raise ConnectionError("down")
+
     monkeypatch.setattr(
         exits, "get_daily_bars", lambda symbols, **kw: {"OFFLIST": _bars(130.0), "KEEP": _bars(90)}
     )
@@ -88,3 +98,26 @@ def test_exits_only_runs_rules_through_the_hard_checks(monkeypatch):
     outcome, result = exits.exits_only(Fills(), _portfolio(), RiskConfig(), today=TODAY)
     assert [(d.ticker, d.action, d.quantity) for d in result.approved] == [("OFFLIST", "sell", 10)]
     assert outcome.exit_tags == {"OFFLIST": HARD_STOP}
+
+
+def test_recent_stop_outs_and_this_runs_stops_block_buys(monkeypatch):
+    monkeypatch.setattr(exits, "get_daily_bars", lambda symbols, **kw: {"OFFLIST": _bars(90.0)})
+    stopped = Fill("sell", 5, date(2025, 6, 27), "alpaca-leg", ticker="TSLA", order_type="stop")
+    trimmed = Fill("sell", 5, date(2025, 6, 27), exit_order_id(TAKE_PROFIT, "x"), ticker="NVDA")
+    buys = [
+        TradeDecision(ticker=t, action="buy", quantity=1, confidence=90, reasoning="pm")
+        for t in ("TSLA", "NVDA")
+    ]
+    outcome, result = exits.exits_only(
+        Fills([stopped, trimmed]), _portfolio(), RiskConfig(), today=TODAY
+    )
+    assert set(outcome.cooldowns) == {"TSLA", "OFFLIST"}  # broker stop + this run's hard stop
+    checked = apply_risk_limits(
+        buys,
+        _portfolio(),
+        RiskConfig(),
+        {"TSLA": 10.0, "NVDA": 10.0},
+        blocked_buys=outcome.cooldowns,
+    )
+    assert [d.ticker for d in checked.approved] == ["NVDA"]
+    assert "re-buy cooldown" in checked.rejected[0][1]

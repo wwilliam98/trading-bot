@@ -77,6 +77,7 @@ def _open_execution_job(console: Console, execute: bool) -> None:
         {**exits.last_closes, **state["market_data"].get("last_closes", {})},
         risk_assessment=state.get("risk_assessment"),
         orders_already_today=broker.orders_today(),
+        blocked_buys=exits.cooldowns,
     )
     console.print(f"Report: {save_markdown_report(state, result)}")
     if not execute:
@@ -85,8 +86,7 @@ def _open_execution_job(console: Console, execute: bool) -> None:
             "Start with `stockbot schedule --execute` to place paper orders.[/]"
         )
         return
-    sent = submit_orders(broker, result.approved, exits.exit_tags, console)
-    console.print(f"[green]Submitted {sent} paper order(s).[/]")
+    submit_orders(broker, result.approved, exits.exit_tags, console)  # prints its own summary
 
 
 def eod_report(console: Console) -> None:

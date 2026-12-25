@@ -166,3 +166,21 @@ def test_engine_exit_rules_stop_out_next_open():
     assert sell["side"] == "sell" and sell["reason"] == "exit rule: hard_stop"
     assert sell["date"] == bars["AAPL"].index[31].date()  # decided at day-30 close
     assert stopped.exposure.iloc[-1] == 0
+
+
+class WeeklyAAPL(HoldAAPL):
+    def rebalance_dates(self, trading_days):
+        return set(trading_days)  # re-decide every day, so it always wants AAPL back
+
+
+def test_engine_rebuy_cooldown_after_stop():
+    from stock_bot.config import ExitRulesConfig
+
+    bars = _crash_bars()
+    result = run_engine(
+        bars, WeeklyAAPL(), date(2025, 1, 1), date(2025, 3, 31), slippage_bps=0,
+        exit_rules=ExitRulesConfig(rebuy_cooldown_days=7),
+    )
+    stop = next(t for t in result.trades if t.get("reason") == "exit rule: hard_stop")
+    rebuy = next(t for t in result.trades if t["side"] == "buy" and t["date"] > stop["date"])
+    assert (rebuy["date"] - stop["date"]).days >= 7

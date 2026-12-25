@@ -63,6 +63,9 @@ class ExitRulesConfig(BaseModel):
     stretch_zscore: float = 2.5
     stretch_rsi: float = Field(default=75.0, gt=0, lt=100)
     stretch_sell_fraction: float = Field(default=0.25, gt=0, le=1)
+    # No new buys of a ticker for this many calendar days after a stop sold it (an exit-rule
+    # stop or a broker-side stop order). Applies even with enabled: false. null = no cooldown.
+    rebuy_cooldown_days: int | None = Field(default=7, ge=1)
 
 
 class RiskConfig(BaseModel):

@@ -15,7 +15,7 @@ Rules, in priority order (first match wins):
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -28,6 +28,8 @@ TRAILING_STOP = "trailing_stop"
 TAKE_PROFIT = "take_profit"
 STRETCH_TRIM = "stretch_trim"
 ONCE_PER_POSITION = frozenset({TAKE_PROFIT, STRETCH_TRIM})
+FULL_STOPS = frozenset({HARD_STOP, TRAILING_STOP})
+STOP_ORDER_TYPES = frozenset({"stop", "stop_limit", "trailing_stop"})
 
 # Broker client_order_id prefix that marks a sell placed by an exit rule.
 EXIT_ORDER_PREFIX = "stockbot-exit-"
@@ -64,6 +66,8 @@ class Fill:
     quantity: float
     filled_on: date
     client_order_id: str | None = None
+    ticker: str = ""
+    order_type: str | None = None  # "market", "limit", "stop", ...
 
 
 def _finite(value: float | None) -> bool:
@@ -242,6 +246,35 @@ def rules_fired_since(fills: list[Fill], opened_on: date | None) -> frozenset[st
         if rule in ONCE_PER_POSITION:
             fired.add(rule)
     return frozenset(fired)
+
+
+def is_stop_out(fill: Fill) -> bool:
+    """A sell made by a stop: an exit-rule stop, or a stop order filled at the broker."""
+    if fill.side != "sell":
+        return False
+    return (
+        rule_from_order_id(fill.client_order_id) in FULL_STOPS
+        or fill.order_type in STOP_ORDER_TYPES
+    )
+
+
+def rebuy_cooldowns(fills: list[Fill], today: date, days: int | None) -> dict[str, str]:
+    """{ticker: reason} for tickers a stop sold within the last `days` calendar days."""
+    if not days:
+        return {}
+    latest: dict[str, date] = {}
+    for fill in fills:
+        if fill.ticker and is_stop_out(fill):
+            latest[fill.ticker] = max(fill.filled_on, latest.get(fill.ticker, fill.filled_on))
+    out = {}
+    for ticker, stopped_on in latest.items():
+        until = stopped_on + timedelta(days=days)
+        if today < until:
+            out[ticker] = (
+                f"re-buy cooldown: a stop sold it on {stopped_on.isoformat()}, "
+                f"buys allowed again from {until.isoformat()}"
+            )
+    return out
 
 
 def build_snapshot(

@@ -183,5 +183,25 @@ def test_submit_orders_keeps_going_after_a_failure():
         _decision("sell", 1),
         TradeDecision(ticker="MSFT", action="sell", quantity=2, confidence=100, reasoning="r"),
     ]
-    sent = submit_orders(broker, decisions, {"MSFT": TAKE_PROFIT}, Console(quiet=True))
-    assert sent == 1 and broker.calls == [("AAPL", None), ("MSFT", TAKE_PROFIT)]
+    console = Console(record=True, width=200)
+    failures = submit_orders(broker, decisions, {"MSFT": TAKE_PROFIT}, console)
+    assert failures == 1 and broker.calls == [("AAPL", None), ("MSFT", TAKE_PROFIT)]
+    out = console.export_text()
+    assert "FAILED SELL 1 AAPL" in out and "1 of 2 paper order(s) failed" in out
+    assert "Submitted all" not in out
+
+
+def test_fills_carry_ticker_and_order_type():
+    when = datetime(2026, 3, 2, 15, 0)
+    stop_fill = SimpleNamespace(
+        symbol="AAPL",
+        side="sell",
+        type=SimpleNamespace(value="stop"),
+        filled_qty="5",
+        filled_at=when,
+        updated_at=None,
+        submitted_at=when,
+        client_order_id="leg",
+    )
+    (fill,) = _broker(FakeClient(closed_orders=[stop_fill])).recent_sell_fills(7)
+    assert (fill.ticker, fill.order_type, fill.side) == ("AAPL", "stop", "sell")

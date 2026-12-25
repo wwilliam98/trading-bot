@@ -200,3 +200,14 @@ def test_veto_blocks_buys_but_not_exiting_a_held_position():
         [_sell(qty=20)], _portfolio(positions=held), LIMITS, PRICES, risk_assessment=veto
     )
     assert len(result.approved) == 1 and not result.rejected
+
+
+def test_blocked_buys_reject_buys_only():
+    held = {"AAPL": Position(quantity=20, avg_entry_price=190, market_value=4_000)}
+    blocked = {"AAPL": "re-buy cooldown: test"}
+    result = apply_risk_limits(
+        [_buy(qty=5), _sell(qty=5)], _portfolio(positions=held), LIMITS, PRICES,
+        blocked_buys=blocked,
+    )
+    assert [d.action for d in result.approved] == ["sell"]
+    assert result.rejected[0][1] == "re-buy cooldown: test"
