@@ -6,10 +6,13 @@ computed on a close can never be filled at that same close.
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Protocol
 
 import pandas as pd
+
+from stock_bot.config import ExitRulesConfig
+from stock_bot.execution.exit_rules import FULL_STOPS, build_snapshot, evaluate_exit
 
 
 class Strategy(Protocol):
@@ -49,8 +52,13 @@ def run_engine(
     initial_cash: float = 100_000.0,
     commission_per_trade: float = 0.0,
     slippage_bps: float = 5.0,
+    exit_rules: ExitRulesConfig | None = None,
 ) -> BacktestResult:
-    """Run one strategy over daily bars; returns the equity curve and trade log."""
+    """Run one strategy over daily bars; returns the equity curve and trade log.
+
+    With `exit_rules`, the live hard exit rules are checked at every close and their sells
+    fill at the next open, replacing the strategy's target for that symbol that day.
+    """
     calendar = _trading_calendar(bars, start, end)
     if len(calendar) < 2:
         raise ValueError("Not enough trading days in the requested window")
@@ -63,12 +71,56 @@ def run_engine(
     equity_points: list[tuple[pd.Timestamp, float]] = []
     exposure_points: list[tuple[pd.Timestamp, float]] = []
     trades: list[dict] = []
+    # Per-position bookkeeping for the exit rules: cost basis, open date, trims already used.
+    avg_entry: dict[str, float] = {}
+    opened_on: dict[str, date] = {}
+    fired: dict[str, set[str]] = {}
+    pending_exits: dict[str, tuple[int, str]] = {}
+    cooldown_until: dict[str, date] = {}  # no re-buys before this date after a stop
+
+    def trade(day: pd.Timestamp, sym: str, delta: int, price: float, reason: str | None) -> None:
+        nonlocal cash
+        fill = price * (1 + slip) if delta > 0 else price * (1 - slip)
+        cash -= delta * fill + commission_per_trade
+        before = shares.get(sym, 0)
+        shares[sym] = before + delta
+        if delta > 0:
+            avg_entry[sym] = (avg_entry.get(sym, 0.0) * before + fill * delta) / shares[sym]
+            opened_on.setdefault(sym, day.date())
+        if shares[sym] == 0:
+            del shares[sym]
+            for book in (avg_entry, opened_on, fired):
+                book.pop(sym, None)
+        record = {
+            "date": day.date(),
+            "symbol": sym,
+            "side": "buy" if delta > 0 else "sell",
+            "quantity": abs(delta),
+            "fill_price": round(fill, 4),
+        }
+        if reason:
+            record["reason"] = reason
+        trades.append(record)
 
     for day in calendar:
         opens = _prices(bars, day, "open")
         closes = _prices(bars, day, "close")
 
-        # 1. Execute weights decided at the previous close, at today's open.
+        # 1a. Exit-rule sells decided at the previous close, at today's open.
+        exited_today = set()
+        for sym, (qty, rule) in pending_exits.items():
+            price = opens.get(sym)
+            if price is None or price <= 0 or sym not in shares:
+                continue
+            qty = min(qty, int(shares[sym]))
+            fired.setdefault(sym, set()).add(rule)
+            trade(day, sym, -qty, price, f"exit rule: {rule}")
+            exited_today.add(sym)
+            if rule in FULL_STOPS and exit_rules.rebuy_cooldown_days:
+                cooldown_until[sym] = day.date() + timedelta(days=exit_rules.rebuy_cooldown_days)
+        pending_exits = {}
+
+        # 1b. Execute weights decided at the previous close, at today's open.
         if pending_weights is not None:
             open_equity = cash + sum(
                 qty * opens.get(sym, _last_known(bars[sym], day)) for sym, qty in shares.items()
@@ -79,22 +131,13 @@ def run_engine(
                     continue  # can't trade what didn't print an open today
                 target_qty = int(pending_weights.get(sym, 0.0) * open_equity / price)
                 delta = target_qty - shares.get(sym, 0)
-                if delta == 0:
+                # After an exit sell the strategy may only sell further that day, as live
+                # (an exit sell grows to the PM's larger sell but is never bought back).
+                if delta == 0 or (sym in exited_today and delta > 0):
                     continue
-                fill = price * (1 + slip) if delta > 0 else price * (1 - slip)
-                cash -= delta * fill + commission_per_trade
-                shares[sym] = shares.get(sym, 0) + delta
-                if shares[sym] == 0:
-                    del shares[sym]
-                trades.append(
-                    {
-                        "date": day.date(),
-                        "symbol": sym,
-                        "side": "buy" if delta > 0 else "sell",
-                        "quantity": abs(delta),
-                        "fill_price": round(fill, 4),
-                    }
-                )
+                if delta > 0 and day.date() < cooldown_until.get(sym, day.date()):
+                    continue  # re-buy cooldown after a stop
+                trade(day, sym, delta, price, None)
             pending_weights = None
 
         # 2. Mark to market at the close.
@@ -104,6 +147,23 @@ def run_engine(
         equity = cash + position_value
         equity_points.append((day, equity))
         exposure_points.append((day, position_value / equity if equity > 0 else 0.0))
+
+        # 2b. Check the hard exit rules at the close (filled next open).
+        if exit_rules is not None and exit_rules.enabled and day != calendar[-1]:
+            for sym, qty in shares.items():
+                if sym not in closes:
+                    continue
+                snapshot = build_snapshot(
+                    sym,
+                    qty,
+                    avg_entry[sym],
+                    bars[sym].loc[:day],
+                    opened_on.get(sym),
+                    frozenset(fired.get(sym, set())),
+                )
+                signal = evaluate_exit(snapshot, exit_rules) if snapshot else None
+                if signal is not None:
+                    pending_exits[sym] = (signal.quantity, signal.rule)
 
         # 3. Decide new weights at the close of a rebalance day (filled next open).
         if day in rebalance and day != calendar[-1]:

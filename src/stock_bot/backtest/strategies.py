@@ -93,7 +93,8 @@ class AgentReplayStrategy:
     """Replays the full LLM pipeline at a sampled cadence. Costs API credits.
 
     Fundamentals caveat: yfinance has no free point-in-time fundamentals, so the
-    fundamental analyst sees TODAY's fundamentals at every historical date.
+    fundamental analyst abstains (neutral, confidence 0) at every historical date instead
+    of seeing today's numbers. The replay therefore runs on four analysts' views.
     """
 
     name = "agents"

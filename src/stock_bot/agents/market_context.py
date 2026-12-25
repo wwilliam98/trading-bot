@@ -59,8 +59,10 @@ def market_context(state: HedgeFundState) -> dict:
     if not headlines:
         warnings.append("no news headlines available")
 
-    raw_fundamentals = fundamentals_data.get_fundamentals(tickers)
-    if not raw_fundamentals:
+    raw_fundamentals = fundamentals_data.get_fundamentals(tickers, as_of=as_of)
+    if not fundamentals_data.available_as_of(as_of):
+        warnings.append("fundamentals withheld: no point-in-time history for a past date")
+    elif not raw_fundamentals:
         warnings.append("fundamentals unavailable")
 
     spy_close = _close(market_frames, "SPY")

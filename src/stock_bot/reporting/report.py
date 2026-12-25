@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -33,7 +34,7 @@ def render_signals(state: HedgeFundState, console: Console) -> None:
         sig = report.market_signal
         table.add_row(
             name.replace("_", " "), _styled_direction(sig.direction), str(sig.confidence),
-            sig.reasoning,
+            escape(sig.reasoning),
         )
     console.print(table)
 
@@ -52,16 +53,16 @@ def render_signals(state: HedgeFundState, console: Console) -> None:
         for name, ticker, sig in sorted(ticker_rows, key=lambda r: r[1]):
             ttable.add_row(
                 ticker, name.replace("_analyst", ""), _styled_direction(sig.direction),
-                str(sig.confidence), sig.reasoning,
+                str(sig.confidence), escape(sig.reasoning),
             )
         console.print(ttable)
 
     for argument in state.get("debate", []):
         color = "green" if argument.stance == "bull" else "red"
-        points = "\n".join(f"• {p}" for p in argument.strongest_points)
+        points = "\n".join(f"• {escape(p)}" for p in argument.strongest_points)
         console.print(
             Panel(
-                f"{argument.argument}\n\n{points}",
+                f"{escape(argument.argument)}\n\n{points}",
                 title=f"[{color}]{argument.stance.upper()} case[/]",
                 border_style=color,
             )
@@ -70,7 +71,8 @@ def render_signals(state: HedgeFundState, console: Console) -> None:
     risk = state.get("risk_assessment")
     if risk:
         veto_text = (
-            "\n".join(f"• {t}: {r}" for t, r in risk.vetoed_tickers.items()) or "none"
+            "\n".join(f"• {escape(t)}: {escape(r)}" for t, r in risk.vetoed_tickers.items())
+            or "none"
         )
         override = (
             f"{risk.max_position_pct_override}%"
@@ -80,7 +82,7 @@ def render_signals(state: HedgeFundState, console: Console) -> None:
         console.print(
             Panel(
                 f"Risk level: [bold]{risk.market_risk_level}[/]\n"
-                f"Position cap: {override}\nVetoes: {veto_text}\n\n{risk.notes}",
+                f"Position cap: {override}\nVetoes: {veto_text}\n\n{escape(risk.notes)}",
                 title="Risk Manager",
                 border_style="magenta",
             )
@@ -98,7 +100,7 @@ def render_decisions(
     stance = decision.market_stance or "unspecified"
     console.print(
         Panel(
-            f"Stance: {_styled_direction(stance)}\n{decision.summary}",
+            f"Stance: {_styled_direction(stance)}\n{escape(decision.summary)}",
             title="Portfolio Manager",
             border_style="cyan",
         )
@@ -114,13 +116,13 @@ def render_decisions(
         elif id(d) in approved_ids:
             check = "[green]APPROVED[/]"
         elif id(d) in rejection:
-            check = f"[red]REJECTED[/]: {rejection[id(d)]}"
+            check = f"[red]REJECTED[/]: {escape(rejection[id(d)])}"
         else:
             check = "[dim]not an order[/]"
         stop = f"{d.stop_loss:.2f}" if d.stop_loss else "-"
         table.add_row(
             d.ticker, d.action.upper(), str(d.quantity), d.order_type, stop,
-            str(d.confidence), check, d.reasoning,
+            str(d.confidence), check, escape(d.reasoning),
         )
     console.print(table)
     console.print(f"[dim]{DISCLAIMER}[/]")

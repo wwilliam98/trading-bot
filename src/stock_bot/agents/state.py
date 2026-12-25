@@ -4,7 +4,7 @@ import json
 from datetime import date
 from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Direction = Literal["bullish", "bearish", "neutral"]
 
@@ -125,6 +125,25 @@ class PortfolioDecision(BaseModel):
 
     _coerce = field_validator("decisions", mode="before")(_parse_if_json_string)
     _lower = field_validator("market_stance", mode="before")(_lowercase_if_string)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unwrap_nested_decision(cls, data: object) -> object:
+        """Hoist a whole decision the model nested inside `decisions`.
+
+        Models sometimes emit {"decisions": {"decisions": [...], "market_stance": ...,
+        "summary": ...}}. Unwrap it, keeping any top-level stance/summary the model also gave.
+        """
+        if not isinstance(data, dict):
+            return data
+        inner = _parse_if_json_string(data.get("decisions"))
+        if not (isinstance(inner, dict) and "decisions" in inner):
+            return data
+        merged = {k: v for k, v in inner.items() if k in cls.model_fields}
+        top_level = {k: v for k, v in data.items() if k != "decisions" and v not in (None, "")}
+        merged.update(top_level)
+        merged["decisions"] = inner["decisions"]
+        return merged
 
 
 def merge_dicts(left: dict, right: dict) -> dict:

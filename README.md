@@ -115,10 +115,17 @@ can be graded, so the numbers fill in as history accumulates. Tune the horizon i
 - Hard limits in `src/stock_bot/execution/risk_limits.py` (applied AFTER the LLM decides):
   max position % of equity, max total exposure, max orders/day, no shorting, minimum
   confidence, and a drawdown circuit breaker that blocks new buys.
+- Hard exit rules in `src/stock_bot/execution/exit_rules.py` (thresholds under `risk.exits`
+  in `config/config.yaml`): sell everything at -8% from entry or 15% below the peak close
+  since entry; sell half once at +25%; sell a quarter once when up 10%+ and overextended
+  (Bollinger z > 2.5, RSI > 75). They replace the PM's call for that ticker, still pass the
+  hard limits, and run even if the LLM pipeline fails. Buy stop-losses are good-till-cancelled.
+  After any stop sells a ticker, new buys of it are refused for `rebuy_cooldown_days` (7).
+  Compare with `stockbot backtest ... --exits` vs `--no-exits`.
 - Orders require the explicit `--execute` flag everywhere; interactive runs also confirm.
 - Backtests are point-in-time: strategies only see data up to the decision date and fill at
-  the *next* open. (Known limitation: fundamentals have no free historical snapshots, so
-  agent-replay backtests see current fundamentals.)
+  the *next* open. Fundamentals have no free historical snapshots, so in agent-replay
+  backtests the fundamental analyst abstains rather than see today's numbers.
 
 ## Development
 

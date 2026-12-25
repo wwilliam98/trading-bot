@@ -50,6 +50,24 @@ class ModelsConfig(BaseModel):
         return override if isinstance(override, str) else self.default
 
 
+class ExitRulesConfig(BaseModel):
+    """Hard exit rules checked in code after the PM decides. Set a threshold to null to
+    turn that one rule off."""
+
+    enabled: bool = True
+    hard_stop_loss_pct: float | None = Field(default=8.0, gt=0)
+    trailing_stop_pct: float | None = Field(default=15.0, gt=0, lt=100)
+    take_profit_pct: float | None = Field(default=25.0, gt=0)
+    take_profit_sell_fraction: float = Field(default=0.5, gt=0, le=1)
+    stretch_min_gain_pct: float | None = Field(default=10.0, ge=0)
+    stretch_zscore: float = 2.5
+    stretch_rsi: float = Field(default=75.0, gt=0, lt=100)
+    stretch_sell_fraction: float = Field(default=0.25, gt=0, le=1)
+    # No new buys of a ticker for this many calendar days after a stop sold it (an exit-rule
+    # stop or a broker-side stop order). Applies even with enabled: false. null = no cooldown.
+    rebuy_cooldown_days: int | None = Field(default=7, ge=1)
+
+
 class RiskConfig(BaseModel):
     max_position_pct: float = 10.0
     max_total_exposure_pct: float = 90.0
@@ -57,6 +75,7 @@ class RiskConfig(BaseModel):
     allow_shorting: bool = False
     max_drawdown_pct: float = 20.0
     min_confidence: int = 60
+    exits: ExitRulesConfig = Field(default_factory=ExitRulesConfig)
 
 
 class ScheduleConfig(BaseModel):

@@ -5,6 +5,7 @@ from datetime import datetime
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from stock_bot.config import get_config
@@ -73,6 +74,12 @@ def run(
 ) -> None:
     """Full pipeline over the configured watchlist. Dry-run unless --execute is passed."""
     from stock_bot.agents.orchestrator import run_pipeline
+    from stock_bot.agents.portfolio_manager import size_decision
+    from stock_bot.execution.exits import (
+        apply_exits_to_state,
+        print_exit_signals,
+        submit_orders,
+    )
     from stock_bot.execution.portfolio import PortfolioState
     from stock_bot.execution.risk_limits import apply_risk_limits
     from stock_bot.reporting.report import render_decisions, render_signals, save_markdown_report
@@ -80,21 +87,47 @@ def run(
     config = get_config()
     portfolio_dict, broker = _current_portfolio()
 
-    with console.status("Running hedge-fund pipeline on the watchlist..."):
-        state = run_pipeline(tickers=config.watchlist, portfolio=portfolio_dict)
+    try:
+        with console.status("Running hedge-fund pipeline on the watchlist..."):
+            state = run_pipeline(tickers=config.watchlist, portfolio=portfolio_dict)
+    except Exception:
+        # The stops must not depend on the LLM: check them on their own, then fail loudly.
+        console.print("[red]The analysis pipeline failed. Checking the hard exit rules alone.[/]")
+        _run_exits_only(broker, execute)
+        raise
     render_signals(state, console)
 
     decision = state.get("portfolio_decision")
     risk_result = None
-    if decision and broker is not None:
+    exit_tags: dict[str, str] = {}
+    cooldowns: dict[str, str] = {}
+    if broker is not None:
         portfolio_state = broker.portfolio_state()
+        # Hard exit rules replace the PM's call for any holding they fire on.
+        exits = apply_exits_to_state(state, broker, portfolio_state, config.risk.exits)
+        print_exit_signals(exits, console)
+        exit_tags, cooldowns = exits.exit_tags, exits.cooldowns
+        decision = state.get("portfolio_decision")
+        # Holdings off the watchlist get their price from the exit pass.
+        last_closes = {**exits.last_closes, **state["market_data"].get("last_closes", {})}
+    if decision and broker is not None:
+        # The pipeline takes minutes, so size again against the snapshot the hard checks use.
+        decision = size_decision(
+            decision,
+            portfolio_state.to_state_dict(),
+            last_closes,
+            state.get("risk_assessment"),
+            blocked_buys=cooldowns,
+        )
+        state["portfolio_decision"] = decision
         risk_result = apply_risk_limits(
             decision.decisions,
             portfolio_state,
             config.risk,
-            state["market_data"].get("last_closes", {}),
+            last_closes,
             risk_assessment=state.get("risk_assessment"),
             orders_already_today=broker.orders_today(),
+            blocked_buys=cooldowns,
         )
     elif decision:
         # No broker: still show what the hard limits would say against a nominal account.
@@ -125,9 +158,30 @@ def run(
     if not typer.confirm("Submit these PAPER orders to Alpaca?"):
         console.print("Aborted — no orders placed.")
         return
-    for approved in risk_result.approved:
-        console.print(f"  {broker.submit(approved)}")
+    if submit_orders(broker, risk_result.approved, exit_tags, console):
+        raise typer.Exit(1)
     console.print("[green]Done. Check `stockbot status` for fills.[/]")
+
+
+def _run_exits_only(broker: object | None, execute: bool) -> None:
+    """Exit-rule sells without the LLM pipeline. Still dry-run unless --execute + confirm."""
+    from stock_bot.execution.exits import exits_only, print_exit_signals, submit_orders
+
+    if broker is None:
+        return
+    portfolio = broker.portfolio_state()
+    outcome, result = exits_only(broker, portfolio, get_config().risk, broker.orders_today())
+    print_exit_signals(outcome, console)
+    for decision, reason in result.rejected:
+        console.print(f"  [yellow]Rejected {decision.ticker}:[/] {escape(reason)}")
+    if not result.approved:
+        console.print("No exit rule fired.")
+        return
+    if not execute:
+        console.print("[dim]Dry-run: use --execute to place these exit sells.[/]")
+        return
+    if typer.confirm(f"Submit {len(result.approved)} exit-rule PAPER sell(s) to Alpaca?"):
+        submit_orders(broker, result.approved, outcome.exit_tags, console)
 
 
 @app.command()
@@ -180,6 +234,9 @@ def backtest(
         "quant",
         help="'quant' (free), 'agents' (LLM replay, costs $), or 'portfolio' (your holdings)",
     ),
+    exits: bool = typer.Option(
+        True, "--exits/--no-exits", help="Apply the hard exit rules from config (risk.exits)."
+    ),
 ) -> None:
     """Backtest a strategy over daily bars and report performance vs the benchmark."""
     from stock_bot.backtest.runner import run_backtest
@@ -189,7 +246,7 @@ def backtest(
     if strategy not in ("quant", "agents", "portfolio"):
         console.print("[red]strategy must be 'quant', 'agents', or 'portfolio'[/]")
         raise typer.Exit(1)
-    run_backtest(start_date, end_date, strategy, console)
+    run_backtest(start_date, end_date, strategy, console, exits=exits)
 
 
 @app.command()

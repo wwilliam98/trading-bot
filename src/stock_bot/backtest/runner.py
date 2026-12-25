@@ -38,8 +38,13 @@ def _current_holding_weights(console: Console) -> dict[str, float]:
     return {t: v / total for t, v in mv.items()}
 
 
-def run_backtest(start: date, end: date, strategy_name: str, console: Console) -> None:
-    """Run a backtest and render/save the results. strategy: 'quant', 'agents', 'portfolio'."""
+def run_backtest(
+    start: date, end: date, strategy_name: str, console: Console, exits: bool = True
+) -> None:
+    """Run a backtest and render/save the results. strategy: 'quant', 'agents', 'portfolio'.
+
+    `exits` applies the hard exit rules from config (risk.exits) on top of the strategy.
+    """
     config = get_config()
     watchlist = config.watchlist
     benchmark_symbol = config.backtest.benchmark
@@ -93,7 +98,12 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
     else:
         strategy = QuantMomentumStrategy(watchlist)
 
-    with console.status(f"Running '{strategy.name}' backtest {start} -> {end}..."):
+    exit_rules = config.risk.exits if exits and config.risk.exits.enabled else None
+    console.print(
+        "Exit rules: [bold]on[/] (risk.exits in config)" if exit_rules else "Exit rules: off"
+    )
+    label = f"{strategy.name}-exits" if exit_rules else strategy.name
+    with console.status(f"Running '{label}' backtest {start} -> {end}..."):
         result = run_engine(
             bars,
             strategy,
@@ -102,6 +112,7 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
             initial_cash=config.backtest.initial_cash,
             commission_per_trade=config.backtest.commission_per_trade,
             slippage_bps=config.backtest.slippage_bps,
+            exit_rules=exit_rules,
         )
 
     bench = benchmark_curve(
@@ -113,7 +124,7 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
     strat_metrics = performance_metrics(result.equity_curve, result.exposure)
     bench_metrics = performance_metrics(bench)
 
-    table = Table(title=f"Backtest: {strategy.name} vs {benchmark_symbol} ({start} -> {end})")
+    table = Table(title=f"Backtest: {label} vs {benchmark_symbol} ({start} -> {end})")
     table.add_column("Metric", style="bold")
     table.add_column("Strategy", justify="right")
     table.add_column(f"{benchmark_symbol} buy & hold", justify="right")
@@ -127,6 +138,13 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
             str(bench_metrics.get(key, "-")),
         )
     table.add_row("trades", str(result.n_trades), "-")
+    if exit_rules:
+        by_rule: dict[str, int] = {}
+        for t in result.trades:
+            if t.get("reason"):
+                by_rule[t["reason"]] = by_rule.get(t["reason"], 0) + 1
+        summary = ", ".join(f"{k.removeprefix('exit rule: ')} {v}" for k, v in by_rule.items())
+        table.add_row("exit-rule sells", summary or "0", "-")
     console.print(table)
     console.print(
         "[dim]Assumptions: fills at next open, "
@@ -135,9 +153,9 @@ def run_backtest(start: date, end: date, strategy_name: str, console: Console) -
         "past performance is not predictive. Not financial advice.[/]"
     )
 
-    chart_path = _save_chart(result.equity_curve, bench, benchmark_symbol, strategy.name)
+    chart_path = _save_chart(result.equity_curve, bench, benchmark_symbol, label)
     report_path = _save_report(
-        strategy.name, start, end, strat_metrics, bench_metrics, benchmark_symbol, result.n_trades
+        label, start, end, strat_metrics, bench_metrics, benchmark_symbol, result.n_trades
     )
     console.print(f"Saved: [bold]{report_path}[/] and [bold]{chart_path}[/]")
 
